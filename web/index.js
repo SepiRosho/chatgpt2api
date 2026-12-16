@@ -1,6 +1,7 @@
 import Alpine from "alpinejs";
 import dayjs from "dayjs";
 import { EventSourceParserStream } from "eventsource-parser/stream";
+import { t, lang, languages, setLang } from "./i18n.js";
 
 /* ---------- 请求与登录态 ---------- */
 const SESSION_KEY = "chatgpt2api_session";
@@ -498,7 +499,7 @@ Alpine.data("overview", () => {
       const token = (name) => style.getPropertyValue(name).trim();
       const labels = this.calls.trend.map((item) => dayjs(item.time).format(this.period === "24h" ? "HH:mm" : "MM-DD HH:mm"));
       const datasets = [["success", "成功", "--chart-1"], ["failed", "失败", "--chart-2"], ["running", "进行中", "--chart-3"]].map(([key, label, color]) => ({
-        label,
+        label: t(label),
         data: this.calls.trend.map((item) => item[key]),
         backgroundColor: token(color),
         borderRadius: 4,
@@ -1732,7 +1733,8 @@ Alpine.data("settings", () => ({
   busy: "",
   targetUrl: "https://chatgpt.com",
   results: {},
-  onOff: [[true, "开启"], [false, "关闭"]],
+  // 「关闭」在弹窗里译作 Close，这里是开关状态，需单独指定英文
+  onOff: [[true, "开启"], [false, lang === "en" ? "Off" : "关闭"]],
   thinking: [["auto", "自动"], ["standard", "标准"], ["extended", "扩展"], ["max", "最大"]],
   storageModes: [["local", "仅本机"], ["webdav", "仅 WebDAV"], ["both", "本机和 WebDAV"]],
   egressModes: [["direct", "直连"], ["single_proxy", "单代理 / WARP"]],
@@ -1983,6 +1985,14 @@ Alpine.store("app", {
   releases: [],
   releasesOpen: false,
   checking: false,
+  lang,
+  /** 切换按钮上显示的目标语言名称。 */
+  get otherLang() {
+    return languages[lang === "en" ? "zh" : "en"];
+  },
+  switchLang() {
+    setLang(lang === "en" ? "zh" : "en");
+  },
   get admin() {
     return this.session?.role === ADMIN;
   },

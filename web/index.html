@@ -62,6 +62,7 @@
 
         <div class="sidebar-foot">
           <span class="grow truncate text-muted" x-text="$store.app.session?.name || ($store.app.session?.role === 'admin' ? '管理员' : '用户')"></span>
+          <button type="button" class="btn btn-ghost btn-sm btn-square tooltip tooltip-top" :data-tip="$store.app.otherLang" aria-label="切换语言" @click="$store.app.switchLang()"><ui-icon name="globe"></ui-icon></button>
           <button type="button" class="btn btn-ghost btn-sm btn-square tooltip tooltip-top" data-tip="退出登录" aria-label="退出登录" @click="$store.app.logout()"><ui-icon name="log-out"></ui-icon></button>
         </div>
       </aside>
@@ -165,7 +166,10 @@
           <span class="loading loading-spinner loading-xs" x-show="loading"></span>登录
         </button>
       </form>
-      <a class="row login-github" href="https://github.com/basketikun/chatgpt2api" target="_blank" rel="noreferrer"><ui-icon name="github" class="icon-sm"></ui-icon>basketikun/chatgpt2api</a>
+      <div class="row row-lg">
+        <a class="row login-github" href="https://github.com/basketikun/chatgpt2api" target="_blank" rel="noreferrer"><ui-icon name="github" class="icon-sm"></ui-icon>basketikun/chatgpt2api</a>
+        <button type="button" class="row login-github login-lang" @click="$store.app.switchLang()"><ui-icon name="globe" class="icon-sm"></ui-icon><span x-text="$store.app.otherLang"></span></button>
+      </div>
     </div>
   </template>
 
@@ -271,6 +275,7 @@
           <button type="button" class="brand-version" x-text="'v' + $store.app.version" :data-new="$store.app.hasUpdate" @click="$store.app.openReleases()"></button>
           <span class="spacer"></span>
           <a class="btn btn-ghost btn-xs btn-square tooltip tooltip-bottom" data-tip="GitHub" href="https://github.com/basketikun/chatgpt2api" target="_blank" rel="noreferrer" aria-label="GitHub"><ui-icon name="github" class="icon-sm"></ui-icon></a>
+          <button type="button" class="btn btn-ghost btn-xs btn-square tooltip tooltip-bottom" :data-tip="$store.app.otherLang" aria-label="切换语言" @click="$store.app.switchLang()"><ui-icon name="globe" class="icon-sm"></ui-icon></button>
           <button type="button" class="btn btn-ghost btn-xs btn-square tooltip tooltip-bottom" data-tip="退出登录" aria-label="退出登录" @click="$store.app.logout()"><ui-icon name="log-out" class="icon-sm"></ui-icon></button>
         </div>
         <button type="button" class="btn btn-sm chat-new" @click="newRecord()"><ui-icon name="square-pen" class="icon-sm"></ui-icon>新建</button>
@@ -281,7 +286,7 @@
         <nav class="chat-list" aria-label="创作记录">
           <template x-for="item in list" :key="item.id">
             <div class="chat-item" :aria-current="activeId === item.id ? 'true' : null">
-              <button type="button" class="chat-item-title" :title="item.title" @click="select(item.id)">
+              <button type="button" class="chat-item-title" data-no-i18n :title="item.title" @click="select(item.id)">
                 <ui-icon :name="recordIcons[item.type]" class="icon-sm text-subtle"></ui-icon>
                 <span class="truncate" x-text="item.title"></span>
               </button>
@@ -316,7 +321,7 @@
                         <span class="text-xs text-subtle num" x-text="$bytes(part.size)"></span>
                       </div>
                     </template>
-                    <div class="bubble" x-show="text(message)" x-text="text(message)"></div>
+                    <div class="bubble" data-no-i18n x-show="text(message)" x-text="text(message)"></div>
                     <template x-if="messages[index + 1]?.image_turn">
                       <div class="row row-xs chat-user-meta">
                         <span class="text-xs text-muted num" x-text="turnMeta(messages[index + 1].image_turn)"></span>
@@ -1326,7 +1331,7 @@
                   <div class="logs-item"><dt>记录时间</dt><dd class="num" x-text="$time(detail.time)"></dd></div>
                   <div class="logs-item" :class="{ 'logs-item-long': detail.summary.length > 24 }"><dt>日志简述</dt><dd x-text="detail.summary"></dd></div>
                   <template x-for="[key, value] in scalars" :key="key">
-                    <div class="logs-item" :class="{ 'logs-item-long': String(value).length > 24 || String(value).includes('\n') }"><dt x-text="label(key)"></dt><dd class="pre-wrap" x-text="value"></dd></div>
+                    <div class="logs-item" :class="{ 'logs-item-long': String(value).length > 24 || String(value).includes('\n') }"><dt x-text="label(key)"></dt><dd class="pre-wrap" :data-no-i18n="key === 'request_text' ? '' : null" x-text="value"></dd></div>
                   </template>
                 </dl>
               </div>
