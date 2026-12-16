@@ -428,6 +428,12 @@ Alpine.data("overview", () => {
     modelSize: 8,
 
     init() {
+      this.onTheme = () => {
+        chart?.destroy();
+        chart = undefined;
+        if (this.calls) this.drawChart();
+      };
+      addEventListener("themechange", this.onTheme);
       this.poll("calls", 30000);
       this.poll("system", 5000);
       this.$watch("period", () => {
@@ -441,6 +447,7 @@ Alpine.data("overview", () => {
 
     destroy() {
       Object.values(timers).forEach(clearTimeout);
+      removeEventListener("themechange", this.onTheme);
       chart?.destroy();
     },
 
@@ -1931,6 +1938,30 @@ Alpine.data("docs", () => ({
   },
 }));
 
+/* ---------- 主题 ---------- */
+/** 主题偏好 system / light / dark；实际模式写在 <html data-mode>，首帧前由 index.html 的内联脚本设置。 */
+const THEME_KEY = "chatgpt2api_theme";
+const THEMES = { system: ["monitor", "主题：跟随系统"], light: ["sun", "主题：浅色"], dark: ["moon", "主题：深色"] };
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+
+function readTheme() {
+  try {
+    const value = localStorage.getItem(THEME_KEY);
+    return THEMES[value] ? value : "system";
+  } catch {
+    return "system";
+  }
+}
+
+/** 应用主题；模式变化时派发 themechange，让画布类组件（图表）重绘。 */
+function applyTheme(preference) {
+  const mode = preference === "dark" || (preference === "system" && darkQuery.matches) ? "dark" : "light";
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", mode === "dark" ? "#05060b" : "#f5f6fb");
+  if (document.documentElement.dataset.mode === mode) return;
+  document.documentElement.dataset.mode = mode;
+  dispatchEvent(new Event("themechange"));
+}
+
 /* ---------- 路由与全局状态 ---------- */
 const ADMIN = "admin";
 
@@ -1986,6 +2017,24 @@ Alpine.store("app", {
   releasesOpen: false,
   checking: false,
   lang,
+  theme: readTheme(),
+  get themeIcon() {
+    return THEMES[this.theme][0];
+  },
+  get themeLabel() {
+    return t(THEMES[this.theme][1]);
+  },
+  /** 依次切换：跟随系统 → 浅色 → 深色。 */
+  cycleTheme() {
+    const order = Object.keys(THEMES);
+    this.theme = order[(order.indexOf(this.theme) + 1) % order.length];
+    try {
+      localStorage.setItem(THEME_KEY, this.theme);
+    } catch {
+      // 无法持久化时只在本次会话生效
+    }
+    applyTheme(this.theme);
+  },
   /** 切换按钮上显示的目标语言名称。 */
   get otherLang() {
     return languages[lang === "en" ? "zh" : "en"];
@@ -2021,6 +2070,8 @@ Alpine.store("app", {
     navigate("/login");
   },
 });
+
+darkQuery.addEventListener("change", () => Alpine.store("app").theme === "system" && applyTheme("system"));
 
 Alpine.store("toast", { items: [] });
 
