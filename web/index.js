@@ -1993,7 +1993,7 @@ const adminNav = [
   { group: "管理" },
   { path: "/overview", label: "概览", icon: "layout-dashboard" },
   { path: "/accounts", label: "号池", icon: "users-round" },
-  { path: "/keys", label: "密钥", icon: "key-round" },
+  { path: "/keys", label: "API 密钥", icon: "key-round" },
   { path: "/gallery", label: "图库", icon: "images" },
   { path: "/logs", label: "日志", icon: "scroll-text" },
   { path: "/settings", label: "设置", icon: "settings-2" },
