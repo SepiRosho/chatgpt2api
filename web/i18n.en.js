@@ -27,6 +27,8 @@ const exact = {
   "普通用户": "User",
   "退出登录": "Sign out",
   "切换语言": "Switch language",
+  "查看规范": "Open spec",
+  "可导入 Postman、Insomnia、Swagger UI 等工具，无需登录即可访问。": "Import it into Postman, Insomnia, Swagger UI and similar tools. No sign-in needed.",
   "中文": "中文",
   "取消": "Cancel",
   "关闭": "Close",

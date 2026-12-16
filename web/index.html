@@ -1617,6 +1617,13 @@
               <span class="mono copyable break-all" title="点击复制" x-text="base + '/v1'" @click="$copy(base + '/v1')"></span>
             </div>
           </div>
+          <div class="panel row row-between row-wrap">
+            <div class="vstack vstack-xs">
+              <span class="field-label">OpenAPI 3.1<span class="tooltip tooltip-right field-help" data-tip="可导入 Postman、Insomnia、Swagger UI 等工具，无需登录即可访问。"><ui-icon name="info" class="icon-sm"></ui-icon></span></span>
+              <span class="mono copyable break-all" title="点击复制" x-text="base + '/openapi.json'" @click="$copy(base + '/openapi.json')"></span>
+            </div>
+            <a class="btn btn-sm" href="/openapi.json" target="_blank" rel="noreferrer"><ui-icon name="file-json" class="icon-sm"></ui-icon>查看规范</a>
+          </div>
         </section>
 
         <section id="authentication" class="docs-section vstack vstack-md">
