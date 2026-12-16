@@ -22,6 +22,7 @@ type Account struct {
 	Status        string  `gorm:"size:32;not null;default:正常"`
 	Quota         int     `gorm:"not null;default:0"`
 	Proxy         string  `gorm:"type:text;not null"`
+	Nickname      string  `gorm:"size:255;not null;default:''"`
 	Remaining     int     `gorm:"not null;default:0"`
 	ResetAfter    *string `gorm:"size:64"`
 	Success       int     `gorm:"not null;default:0"`
@@ -42,7 +43,7 @@ func (r *Repository) AccountPage(ctx context.Context, page int, pageSize int, qu
 		if r.db.Dialector.Name() == "postgres" {
 			operator = "ILIKE"
 		}
-		db = db.Where("email "+operator+" ?", "%"+query+"%")
+		db = db.Where("email "+operator+" ? OR nickname "+operator+" ?", "%"+query+"%", "%"+query+"%")
 	}
 	if accountType != "" {
 		db = db.Where("type = ?", accountType)

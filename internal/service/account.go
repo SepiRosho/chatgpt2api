@@ -491,6 +491,9 @@ func mergeImportedAccount(current repository.Account, incoming repository.Accoun
 	if incoming.Proxy == "" {
 		incoming.Proxy = current.Proxy
 	}
+	if incoming.Nickname == "" {
+		incoming.Nickname = current.Nickname
+	}
 	if incoming.Remaining == 0 {
 		incoming.Remaining = current.Remaining
 	}

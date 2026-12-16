@@ -1026,7 +1026,7 @@ Alpine.data("accounts", () => {
     models: { open: false, loading: false, items: [] },
     detail: null,
     detailTab: "info",
-    edit: { open: false, account: null, status: "", proxy: "", saving: false, testing: false },
+    edit: { open: false, account: null, nickname: "", status: "", proxy: "", saving: false, testing: false },
     imp: { open: false, method: "menu", tokens: "", session: "", codex: "", email: "", oauth: null, callback: "", starting: false, submitting: false },
 
     pools: null,
@@ -1149,7 +1149,7 @@ Alpine.data("accounts", () => {
     },
 
     openEdit(account) {
-      this.edit = { open: true, account, status: account.status, proxy: account.proxy, saving: false, testing: false };
+      this.edit = { open: true, account, nickname: account.nickname ?? "", status: account.status, proxy: account.proxy, saving: false, testing: false };
     },
 
     async testProxy() {
@@ -1167,7 +1167,7 @@ Alpine.data("accounts", () => {
     async saveEdit() {
       this.edit.saving = true;
       try {
-        await api("/api/accounts/update", { method: "POST", body: { access_token: this.edit.account.access_token, status: this.edit.status, proxy: this.edit.proxy } });
+        await api("/api/accounts/update", { method: "POST", body: { access_token: this.edit.account.access_token, nickname: this.edit.nickname, status: this.edit.status, proxy: this.edit.proxy } });
         this.edit.open = false;
         await this.loadAccounts();
       } catch (error) {

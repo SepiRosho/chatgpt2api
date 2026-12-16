@@ -556,7 +556,7 @@
                 <div class="row row-wrap">
                   <label class="input input-sm search-input">
                     <ui-icon name="search" class="icon-sm text-subtle"></ui-icon>
-                    <input type="search" placeholder="搜索邮箱" x-model.debounce.400ms="query">
+                    <input type="search" placeholder="搜索邮箱或备注" x-model.debounce.400ms="query">
                   </label>
                   <ui-select x-model="type">
                     <option value="">全部类型</option>
@@ -579,7 +579,7 @@
                   <thead>
                     <tr>
                       <th class="col-check"><input type="checkbox" class="checkbox checkbox-sm" aria-label="全选当前页" :checked="allSelected" @change="selected = $event.target.checked ? items.map((item) => item.access_token) : []"></th>
-                      <th>邮箱</th><th class="text-center">类型</th><th class="text-center">线路</th><th class="text-center">状态</th><th class="text-center">额度</th>
+                      <th>名称</th><th class="text-center">类型</th><th class="text-center">线路</th><th class="text-center">状态</th><th class="text-center">额度</th>
                       <th class="text-center"><span class="row row-xs row-center">调用<span class="tooltip tooltip-bottom field-help" data-tip="进行中 / 成功 / 失败；空闲时进行中持续大于 0 说明有任务未正常结束"><ui-icon name="info" class="icon-sm"></ui-icon></span></span></th>
                       <th class="text-center">创建时间</th>
                       <th class="col-actions">操作</th>
@@ -589,7 +589,7 @@
                     <template x-for="item in items" :key="item.access_token">
                       <tr>
                         <td class="col-check"><input type="checkbox" class="checkbox checkbox-sm" aria-label="选择" :value="item.access_token" x-model="selected"></td>
-                        <td class="text-strong" x-text="item.email || '—'"></td>
+                        <td><div class="text-strong" data-no-i18n x-text="item.nickname || item.email || '—'"></div><div class="text-xs text-muted" x-show="item.nickname" x-text="item.email"></div></td>
                         <td class="text-center"><span class="badge badge-sm badge-soft badge-info" x-text="item.type"></span></td>
                         <td class="text-center"><span class="row row-xs row-center"><span class="badge badge-sm badge-soft" x-show="item.is_codex">Codex</span><span class="badge badge-sm badge-soft">Web</span></span></td>
                         <td class="text-center"><span class="badge badge-sm badge-soft" :class="statuses[item.status]" x-text="item.status"></span></td>
@@ -691,7 +691,7 @@
           <template x-if="detail">
             <div class="vstack">
               <div class="modal-head">
-                <h3 class="modal-title truncate" x-text="detail.email || '账号详情'"></h3>
+                <h3 class="modal-title truncate" data-no-i18n x-text="detail.nickname || detail.email || '—'"></h3>
                 <div class="tabs tabs-box tabs-sm" role="tablist">
                   <button type="button" role="tab" class="tab" :class="{ 'tab-active': detailTab === 'info' }" @click="detailTab = 'info'">概况</button>
                   <button type="button" role="tab" class="tab" :class="{ 'tab-active': detailTab === 'token' }" @click="detailTab = 'token'">凭证</button>
@@ -699,6 +699,8 @@
                 <button type="button" class="btn btn-ghost btn-sm btn-square" aria-label="关闭" @click="detail = null"><ui-icon name="x" class="icon-sm"></ui-icon></button>
               </div>
               <dl class="kv" x-show="detailTab === 'info'">
+                <dt>备注</dt><dd data-no-i18n x-text="detail.nickname || '—'"></dd>
+                <dt>邮箱</dt><dd x-text="detail.email || '—'"></dd>
                 <dt>用户 ID</dt><dd><span class="mono copyable" x-show="detail.user_id" x-text="detail.user_id" @click="$copy(detail.user_id)"></span><span x-show="!detail.user_id">—</span></dd>
                 <dt>账号 ID</dt><dd><span class="mono copyable" x-show="detail.account_id" x-text="detail.account_id" @click="$copy(detail.account_id)"></span><span x-show="!detail.account_id">—</span></dd>
                 <dt>类型</dt><dd><span class="badge badge-sm badge-soft badge-info" x-text="detail.type"></span></dd>
@@ -728,6 +730,10 @@
       <dialog class="modal" x-effect="edit.open ? $el.showModal() : $el.close()" @close="edit.open = false">
         <form class="modal-box vstack" @submit.prevent="saveEdit()">
           <h3 class="modal-title">编辑账号</h3>
+          <div class="field">
+            <label class="field-label" for="account-nickname">备注</label>
+            <input id="account-nickname" class="input input-sm" x-model="edit.nickname" maxlength="64" placeholder="选填，用于区分账号">
+          </div>
           <div class="field">
             <span class="field-label">状态</span>
             <ui-select class="block" x-model="edit.status">
