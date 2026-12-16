@@ -1078,9 +1078,9 @@
       <div class="page-head">
         <h1 class="title-page">图库</h1>
         <div class="row row-wrap">
-          <button type="button" class="btn btn-sm" :disabled="busy" @click="compress()"><span class="loading loading-spinner loading-xs" x-show="busy === 'compress'"></span><ui-icon name="archive" class="icon-sm" x-show="busy !== 'compress'"></ui-icon>压缩优化</button>
-          <button type="button" class="btn btn-sm" :disabled="busy" @click="cleanup.open = true"><ui-icon name="eraser" class="icon-sm"></ui-icon>清理空间</button>
-          <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="busy" @click="byDate = { open: true, date: '' }"><ui-icon name="calendar-days" class="icon-sm"></ui-icon>按日期删除</button>
+          <button type="button" class="btn btn-sm" :disabled="!!busy" @click="compress()"><span class="loading loading-spinner loading-xs" x-show="busy === 'compress'"></span><ui-icon name="archive" class="icon-sm" x-show="busy !== 'compress'"></ui-icon>压缩优化</button>
+          <button type="button" class="btn btn-sm" :disabled="!!busy" @click="cleanup.open = true"><ui-icon name="eraser" class="icon-sm"></ui-icon>清理空间</button>
+          <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="!!busy" @click="byDate = { open: true, date: '' }"><ui-icon name="calendar-days" class="icon-sm"></ui-icon>按日期删除</button>
           <button type="button" class="btn btn-ghost btn-sm btn-square tooltip tooltip-left" data-tip="刷新" aria-label="刷新" :disabled="loading" @click="load()"><ui-icon name="refresh-cw" class="icon-sm" :class="{ spin: loading }"></ui-icon></button>
         </div>
       </div>
@@ -1132,8 +1132,8 @@
               <template x-if="selected.length">
                 <div class="row">
                   <button type="button" class="btn btn-ghost btn-sm" @click="selected = []">取消选择</button>
-                  <button type="button" class="btn btn-sm" :disabled="busy" @click="downloadSelected()"><span class="loading loading-spinner loading-xs" x-show="busy === 'download'"></span><ui-icon name="download" class="icon-sm" x-show="busy !== 'download'"></ui-icon>下载所选</button>
-                  <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="busy" @click="remove({ paths: selected }, '删除所选图片', `删除所选的 ${selected.length} 张图片后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon>删除所选</button>
+                  <button type="button" class="btn btn-sm" :disabled="!!busy" @click="downloadSelected()"><span class="loading loading-spinner loading-xs" x-show="busy === 'download'"></span><ui-icon name="download" class="icon-sm" x-show="busy !== 'download'"></ui-icon>下载所选</button>
+                  <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="!!busy" @click="remove({ paths: selected }, '删除所选图片', `删除所选的 ${selected.length} 张图片后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon>删除所选</button>
                 </div>
               </template>
               <button type="button" class="btn btn-sm btn-error btn-soft" x-show="filtered && !selected.length" :disabled="busy || !items.length" @click="remove({ ...filters, all_matching: true }, '删除符合条件的图片', `删除当前筛选出的 ${items.length} 张图片后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon>删除筛选结果</button>
@@ -1183,8 +1183,8 @@
                     <td class="num nowrap" x-text="$bytes(item.size)"></td>
                     <td class="col-actions">
                       <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="预览" aria-label="预览" @click="preview(item)"><ui-icon name="maximize-2" class="icon-sm"></ui-icon></button>
-                      <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="下载" aria-label="下载" :disabled="busy" @click="download(item)"><ui-icon name="download" class="icon-sm"></ui-icon></button>
-                      <button type="button" class="btn btn-ghost btn-sm btn-square tooltip text-danger" data-tip="删除" aria-label="删除" :disabled="busy" @click="remove({ paths: [item.rel] }, '删除图片', `删除「${item.name}」后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
+                      <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="下载" aria-label="下载" :disabled="!!busy" @click="download(item)"><ui-icon name="download" class="icon-sm"></ui-icon></button>
+                      <button type="button" class="btn btn-ghost btn-sm btn-square tooltip text-danger" data-tip="删除" aria-label="删除" :disabled="!!busy" @click="remove({ paths: [item.rel] }, '删除图片', `删除「${item.name}」后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
                     </td>
                   </tr>
                 </template>
@@ -1208,7 +1208,7 @@
           <div role="alert" class="alert alert-soft alert-warning"><ui-icon name="triangle-alert"></ui-icon><span>图片及缩略图会被永久删除，无法恢复。</span></div>
           <div class="modal-action">
             <button type="button" class="btn btn-sm" @click="byDate.open = false">取消</button>
-            <button type="submit" class="btn btn-sm btn-error" :disabled="!byDate.date || busy"><span class="loading loading-spinner loading-xs" x-show="busy === 'delete'"></span>删除</button>
+            <button type="submit" class="btn btn-sm btn-error" :disabled="!byDate.date || !!busy"><span class="loading loading-spinner loading-xs" x-show="busy === 'delete'"></span>删除</button>
           </div>
         </form>
         <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
@@ -1223,7 +1223,7 @@
           </label>
           <div class="modal-action">
             <button type="button" class="btn btn-sm" @click="cleanup.open = false">取消</button>
-            <button type="submit" class="btn btn-sm btn-error" :disabled="!cleanup.target || busy"><span class="loading loading-spinner loading-xs" x-show="busy === 'cleanup'"></span>开始清理</button>
+            <button type="submit" class="btn btn-sm btn-error" :disabled="!cleanup.target || !!busy"><span class="loading loading-spinner loading-xs" x-show="busy === 'cleanup'"></span>开始清理</button>
           </div>
         </form>
         <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
