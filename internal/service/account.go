@@ -356,7 +356,19 @@ func (s *AccountService) remoteInfo(ctx context.Context, token string) (reposito
 		item.Status = "正常"
 	}
 	item.LastError = nil
-	return s.repo.UpdateAccount(ctx, email, map[string]any{"quota": item.Quota, "remaining": item.Remaining, "reset_after": item.ResetAfter, "status": item.Status, "last_error": nil})
+	values := map[string]any{"quota": item.Quota, "remaining": item.Remaining, "reset_after": item.ResetAfter, "status": item.Status, "last_error": nil}
+	// Tokens without a plan claim (e.g. from "sign in to an account") would otherwise stay "free" forever.
+	if !hasPlanClaim(active) || item.AccountID == "" {
+		if plan, accountID, err := chatgpt.NewOpenAIBackendAPI(active, item.Proxy, s.proxy, s.proxy.config).WithAccountID(item.AccountID).AccountPlan(ctx); err == nil {
+			if plan != "" {
+				values["type"] = plan
+			}
+			if item.AccountID == "" && accountID != "" {
+				values["account_id"] = accountID
+			}
+		}
+	}
+	return s.repo.UpdateAccount(ctx, email, values)
 }
 
 func itemTokens(items []repository.Account) []string {
@@ -379,6 +391,12 @@ func tokenClaims(token string) map[string]any {
 	json.Unmarshal(data, &result)
 	return result
 }
+func hasPlanClaim(token string) bool {
+	auth, _ := tokenClaims(token)["https://api.openai.com/auth"].(map[string]any)
+	plan, _ := auth["chatgpt_plan_type"].(string)
+	return plan != ""
+}
+
 func tokenEmail(token string) string {
 	profile, _ := tokenClaims(token)["https://api.openai.com/profile"].(map[string]any)
 	email, _ := profile["email"].(string)

@@ -129,6 +129,37 @@ func (u *OpenAIBackendAPI) QuotaInfo(ctx context.Context) (int, string, error) {
 	return 0, "", nil
 }
 
+// AccountPlan returns the plan type (free/plus/team/pro…) and account ID that ChatGPT reports
+// for this token. Tokens from the platform sign-in flow carry no chatgpt_plan_type claim,
+// so this is the only reliable source for them.
+func (u *OpenAIBackendAPI) AccountPlan(ctx context.Context) (string, string, error) {
+	response, err := u.request(ctx, http.MethodGet, "/backend-api/accounts/check/v4-2023-04-27", nil, nil)
+	if err != nil {
+		return "", "", err
+	}
+	defer response.Body.Close()
+	var result struct {
+		Accounts map[string]struct {
+			Account struct {
+				AccountID string `json:"account_id"`
+				PlanType  string `json:"plan_type"`
+			} `json:"account"`
+		} `json:"accounts"`
+		Ordering []string `json:"account_ordering"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		return "", "", err
+	}
+	// Prefer the account this token is bound to, then ChatGPT's default, then the first listed.
+	candidates := append([]string{u.accountID, "default"}, result.Ordering...)
+	for _, key := range candidates {
+		if entry, ok := result.Accounts[key]; ok && key != "" && entry.Account.PlanType != "" {
+			return strings.ToLower(entry.Account.PlanType), entry.Account.AccountID, nil
+		}
+	}
+	return "", "", nil
+}
+
 func (u *OpenAIBackendAPI) StartConversation(ctx context.Context, messages []map[string]any, model string, effort string, hints []string, search bool, delta func(string) error, createdCallbacks ...func(string) error) (string, error) {
 	var created func(string) error
 	if len(createdCallbacks) > 0 {
