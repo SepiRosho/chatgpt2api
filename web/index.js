@@ -1433,7 +1433,7 @@ Alpine.data("keys", () => ({
   query: "",
   page: 1,
   size: 20,
-  form: { open: false, id: "", name: "", key: "", plan: "free", route: "web", error: "", saving: false },
+  form: { open: false, id: "", name: "", key: "", plan: "free", route: "web", local_paths: false, error: "", saving: false },
 
   async init() {
     await this.load();
@@ -1458,13 +1458,13 @@ Alpine.data("keys", () => ({
   },
 
   openForm(item) {
-    this.form = { open: true, id: item?.id ?? "", name: item?.name ?? "", key: item?.key ?? "", plan: item?.plan ?? ["free"], route: item?.route ?? ["web"], error: "", saving: false };
+    this.form = { open: true, id: item?.id ?? "", name: item?.name ?? "", key: item?.key ?? "", plan: item?.plan ?? ["free"], route: item?.route ?? ["web"], local_paths: item?.local_paths ?? false, error: "", saving: false };
   },
 
   async save() {
     this.form.saving = true;
     try {
-      const body = { name: this.form.name, key: this.form.key, plan: this.form.plan, route: this.form.route };
+      const body = { name: this.form.name, key: this.form.key, plan: this.form.plan, route: this.form.route, local_paths: this.form.local_paths };
       this.items = (await api(this.form.id ? `/api/auth/users/${this.form.id}` : "/api/auth/users", { method: "POST", body })).items;
       this.form.open = false;
     } catch (error) {
@@ -1875,8 +1875,8 @@ const docs = [
   },
   {
     title: "图片生成", method: "POST", path: "/v1/images/generations",
-    input: [["prompt", "string", "图片生成提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["response_format", "string", "可选，默认 b64_json。"]],
-    output: [["data", "array", "图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"]],
+    input: [["prompt", "string", "图片生成提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["response_format", "string", "可选，默认 b64_json。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"]],
+    output: [["data", "array", "图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"]],
     example: (base, key) => `curl ${base}/v1/images/generations \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer ${key}" \\
@@ -1884,8 +1884,8 @@ const docs = [
   },
   {
     title: "图片编辑", method: "POST", path: "/v1/images/edits",
-    input: [["image", "file | file[] | URL", "参考图，支持 multipart 上传，也支持 JSON 图片链接。"], ["prompt", "string", "编辑提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"]],
-    output: [["data", "array", "编辑后的图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"]],
+    input: [["image", "file | file[] | URL", "参考图，支持 multipart 上传，也支持 JSON 图片链接。"], ["prompt", "string", "编辑提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"]],
+    output: [["data", "array", "编辑后的图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"]],
     example: (base, key) => `curl ${base}/v1/images/edits \\
   -H "Authorization: Bearer ${key}" \\
   -F "model=gpt-image-2.6" \\
@@ -1914,9 +1914,18 @@ const docs = [
   {
     title: "任务状态查询", method: "GET", path: "/api/tasks?type={type}&ids={taskId1,taskId2}",
     input: [["type", "string", "可选，逗号分隔任务类型：image_generation、image_edit。"], ["ids", "string", "可选，逗号分隔数据库任务 ID；不传则返回当前用户任务。"]],
-    output: [["items", "array", "任务列表，每个任务的 results 是关系化产物列表。"], ["missing_ids", "string[]", "查询指定 ids 时，返回未找到的任务 ID。"], ["items[].results[].url", "string", "图片或文件下载地址。"]],
+    output: [["items", "array", "任务列表，每个任务的 results 是关系化产物列表。"], ["missing_ids", "string[]", "查询指定 ids 时，返回未找到的任务 ID。"], ["items[].status", "string", "queued / running / success / error。"], ["items[].results[].url", "string", "图片或文件下载地址。"], ["items[].results[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["items[].callback_status", "string", "回调投递结果：delivered 或失败原因。"]],
     example: (base, key) => `curl "${base}/api/tasks?type=image_generation&ids=<task_id>" \\
   -H "Authorization: Bearer ${key}"`,
+  },
+  {
+    title: "任务回调（Webhook）", method: "POST", path: "{callback_url}",
+    input: [["X-ChatGPT2API-Event", "header", "image.task.succeeded 或 image.task.failed。"], ["X-ChatGPT2API-Task-Id", "header", "任务 ID。"], ["X-ChatGPT2API-Timestamp", "header", "Unix 秒级时间戳。"], ["X-ChatGPT2API-Signature", "header", "sha256=HMAC-SHA256(调用时使用的密钥, 时间戳 + \".\" + 请求体)，十六进制。"], ["event", "string", "同 X-ChatGPT2API-Event。"], ["task", "object", "与 GET /api/tasks 返回的任务对象相同。"]],
+    output: [["2xx", "status", "表示已接收；其他状态码或超时（15 秒）会在 5 秒、30 秒、2 分钟后重试。"]],
+    example: (base, key) => `curl ${base}/v1/images/generations \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer ${key}" \\
+  -d '{"prompt":"a red fox in the snow","async":true,"callback_url":"https://your-app.example/hooks/images"}'`,
   },
 ];
 

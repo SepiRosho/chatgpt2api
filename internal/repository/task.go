@@ -36,6 +36,8 @@ type Task struct {
 	UpdatedAt      time.Time `gorm:"not null;index"`
 	StartedAt      *time.Time
 	EndedAt        *time.Time
+	CallbackURL    string       `gorm:"type:text;not null;default:''"`
+	CallbackStatus string       `gorm:"type:text;not null;default:''"`
 	Results        []TaskResult `gorm:"foreignKey:TaskID;constraint:OnDelete:CASCADE"`
 }
 
@@ -100,6 +102,13 @@ func (r *Repository) SaveTask(ctx context.Context, item Task) (Task, error) {
 	return item, nil
 }
 
+// UpdateTaskCallback records the outcome of the webhook delivery for a task.
+// UpdateColumn (not Update) so GORM doesn't overwrite updated_at with local time,
+// which would break the UTC ordering of the task list.
+func (r *Repository) UpdateTaskCallback(ctx context.Context, id int64, status string) error {
+	return r.db.WithContext(ctx).Model(&Task{}).Where("id = ?", id).UpdateColumn("callback_status", status).Error
+}
+
 func (r *Repository) ReplaceTaskResults(ctx context.Context, taskID int64, items []TaskResult) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("task_id = ?", taskID).Delete(&TaskResult{}).Error; err != nil {
@@ -136,6 +145,7 @@ type TaskResult struct {
 	Type          string `gorm:"size:16;not null"`
 	Name          string `gorm:"size:255;not null"`
 	URL           string `gorm:"type:text;not null"`
+	Path          string `gorm:"type:text;not null;default:''"` // image path relative to data/images, used for local_path
 	RevisedPrompt string `gorm:"type:text;not null"`
 	ContentType   string `gorm:"size:128;not null"`
 	Size          int64  `gorm:"not null;default:0"`

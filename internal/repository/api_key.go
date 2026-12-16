@@ -16,6 +16,7 @@ type APIKey struct {
 	Plan       string    `gorm:"type:varchar(32);not null;default:free"`
 	Route      string    `gorm:"type:varchar(32);not null;default:web"`
 	Enabled    bool      `gorm:"not null"`
+	LocalPaths bool      `gorm:"not null;default:false"` // add local_path (absolute file path) to image results
 	CreatedAt  time.Time `gorm:"not null"`
 	LastUsedAt *time.Time
 }

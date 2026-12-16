@@ -30,10 +30,11 @@ func (h *TaskHandler) list(c *gin.Context) {
 		}
 		ids = append(ids, id)
 	}
-	items, missing, err := h.service.List(c.Request.Context(), identity(c).ID, ids, splitQuery(c.Query("type")))
-	result := make([]gin.H, 0, len(items))
+	caller := identity(c)
+	items, missing, err := h.service.List(c.Request.Context(), caller.ID, ids, splitQuery(c.Query("type")))
+	result := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		result = append(result, taskResponse(item))
+		result = append(result, h.service.TaskPayload(item, caller.LocalPaths))
 	}
 	writeResult(c, gin.H{"items": result, "missing_ids": missing}, err)
 }
@@ -53,8 +54,12 @@ func (h *TaskHandler) imageGeneration(c *gin.Context) {
 	if body.Quality == "" {
 		body.Quality = "auto"
 	}
-	item, err := h.service.SubmitImage(c.Request.Context(), identity(c), service.ImageRequest{Prompt: body.Prompt, Model: body.Model, Count: body.Count, Size: body.Size, Quality: body.Quality, ResponseFormat: "url", BaseURL: requestBaseURL(c)}, body.HistoryID, body.TurnID, "image_generation")
-	writeTask(c, item, err)
+	if err := service.ValidateCallbackURL(body.CallbackURL); err != nil {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+	item, _, err := h.service.SubmitImage(c.Request.Context(), identity(c), service.ImageRequest{Prompt: body.Prompt, Model: body.Model, Count: body.Count, Size: body.Size, Quality: body.Quality, ResponseFormat: "url", BaseURL: requestBaseURL(c)}, body.HistoryID, body.TurnID, "image_generation", service.TaskOptions{CallbackURL: body.CallbackURL})
+	h.writeTask(c, item, err)
 }
 func (h *TaskHandler) imageEdit(c *gin.Context) {
 	request, err := parseImageRequest(c)
@@ -66,15 +71,19 @@ func (h *TaskHandler) imageEdit(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, errors.New("image file or image_url is required"))
 		return
 	}
-	item, err := h.service.SubmitImage(c.Request.Context(), identity(c), request, request.HistoryID, request.TurnID, "image_edit")
-	writeTask(c, item, err)
+	item, _, err := h.service.SubmitImage(c.Request.Context(), identity(c), request, request.HistoryID, request.TurnID, "image_edit", service.TaskOptions{CallbackURL: request.CallbackURL})
+	h.writeTask(c, item, err)
 }
-func writeTask(c *gin.Context, item repository.Task, err error) {
+func (h *TaskHandler) writeTask(c *gin.Context, item repository.Task, err error) {
 	if errors.Is(err, service.ErrTooManyTasks) {
 		writeError(c, http.StatusTooManyRequests, err)
 		return
 	}
-	writeResult(c, taskResponse(item), err)
+	if err != nil {
+		writeResult(c, nil, err)
+		return
+	}
+	writeResult(c, h.service.TaskPayload(item, identity(c).LocalPaths), nil)
 }
 func splitQuery(value string) []string {
 	if value == "" {
@@ -82,14 +91,6 @@ func splitQuery(value string) []string {
 	}
 	return strings.Split(value, ",")
 }
-func taskResponse(item repository.Task) gin.H {
-	results := make([]gin.H, 0, len(item.Results))
-	for _, result := range item.Results {
-		results = append(results, gin.H{"position": result.Position, "type": result.Type, "name": result.Name, "url": result.URL, "revised_prompt": result.RevisedPrompt, "content_type": result.ContentType, "size": result.Size})
-	}
-	return gin.H{"id": item.ID, "title": item.Title, "history_id": item.HistoryID, "turn_id": item.TurnID, "type": item.Type, "status": item.Status, "prompt": item.Prompt, "prompt_deleted": item.PromptDeleted, "results_deleted": item.ResultsDeleted, "model": item.Model, "size": item.Size, "quality": item.Quality, "output_count": item.OutputCount, "error": item.Error, "progress": item.Progress, "duration_ms": item.DurationMS, "input_tokens": item.InputTokens, "output_tokens": item.OutputTokens, "total_tokens": item.TotalTokens, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "started_at": item.StartedAt, "ended_at": item.EndedAt, "elapsed_seconds": item.ElapsedSeconds(), "results": results}
-}
-
 type ImageGenerationRequest struct {
 	Prompt    string `json:"prompt" binding:"required"`
 	HistoryID *int64 `json:"history_id"`
@@ -98,4 +99,6 @@ type ImageGenerationRequest struct {
 	Count     int    `json:"n"`
 	Size      string `json:"size"`
 	Quality   string `json:"quality"`
+	// CallbackURL receives a signed POST when the task finishes.
+	CallbackURL string `json:"callback_url"`
 }

@@ -25,11 +25,15 @@ import (
 type AIHandler struct {
 	service *service.AIService
 	logs    *service.LogService
+	tasks   *service.TaskService
 }
 
-func NewAIHandler(ai *service.AIService, logs *service.LogService) *AIHandler {
-	return &AIHandler{service: ai, logs: logs}
+func NewAIHandler(ai *service.AIService, logs *service.LogService, tasks *service.TaskService) *AIHandler {
+	return &AIHandler{service: ai, logs: logs, tasks: tasks}
 }
+
+// imageKeepAlive is how often a streaming image request sends an SSE comment while waiting.
+var imageKeepAlive = 10 * time.Second
 func (h *AIHandler) RegisterRoutes(router *gin.RouterGroup) {
 	router.POST("/images/generations", h.images)
 	router.POST("/images/edits", h.images)
@@ -471,43 +475,106 @@ func (h *AIHandler) messages(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": id, "type": "message", "role": "assistant", "content": content, "model": model, "stop_reason": stop, "stop_sequence": nil, "usage": gin.H{"input_tokens": service.CountMessageTokens(messages, model), "output_tokens": service.CountTextTokens(text, model)}})
 }
 
+// images serves /v1/images/generations and /v1/images/edits. Every request runs as a
+// background task, so a dropped connection never cancels the job and the result stays
+// available from /api/tasks (the task ID is sent in the X-Task-Id header).
+//   - async=true: respond 202 with the task right away; poll /api/tasks or use callback_url.
+//   - stream=true: SSE with a ": ping" comment every 10s until the result arrives.
+//   - otherwise: wait for the task and answer like the OpenAI Images API.
 func (h *AIHandler) images(c *gin.Context) {
 	request, err := parseImageRequest(c)
 	if err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
-	summary := "文生图"
+	kind, summary := "image_generation", "文生图"
 	if strings.HasSuffix(c.Request.URL.Path, "/edits") {
-		summary = "图生图"
+		kind, summary = "image_edit", "图生图"
 	}
-	callLog := h.logs.NewCallLog(identity(c), c.Request.URL.Path, request.Model, summary, request.Prompt, time.Now())
-	results, err := h.service.Images(c.Request.Context(), request, callLog)
-	if err != nil {
-		writeImageError(c, err)
+	caller := identity(c)
+	options := service.TaskOptions{Endpoint: c.Request.URL.Path, Summary: summary, CallbackURL: request.CallbackURL, Unlimited: !request.Async}
+	task, done, err := h.tasks.SubmitImage(c.Request.Context(), caller, request, request.HistoryID, request.TurnID, kind, options)
+	if errors.Is(err, service.ErrTooManyTasks) {
+		writeError(c, http.StatusTooManyRequests, err)
 		return
 	}
-	data := make([]gin.H, 0, len(results))
-	for _, result := range results {
+	if errors.Is(err, service.ErrInvalidCallbackURL) {
+		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err)
+		return
+	}
+	taskID := strconv.FormatInt(task.ID, 10)
+	c.Header("X-Task-Id", taskID)
+	if request.Async {
+		payload := h.tasks.TaskPayload(task, caller.LocalPaths)
+		payload["object"], payload["task_id"], payload["poll_url"] = "image.task", task.ID, "/api/tasks?ids="+taskID
+		c.Header("Location", "/api/tasks?ids="+taskID)
+		c.JSON(http.StatusAccepted, payload)
+		return
+	}
+	if request.Stream {
+		h.streamImages(c, request, caller, taskID, done)
+		return
+	}
+	select {
+	case outcome := <-done:
+		if outcome.Err != nil {
+			writeImageError(c, outcome.Err)
+			return
+		}
+		c.JSON(http.StatusOK, h.imagesResponse(request, caller, outcome))
+	case <-c.Request.Context().Done():
+		// The client left; the task keeps running and can be fetched from /api/tasks.
+	}
+}
+
+func (h *AIHandler) streamImages(c *gin.Context, request service.ImageRequest, caller service.Identity, taskID string, done <-chan service.TaskOutcome) {
+	startSSE(c)
+	c.Writer.WriteString(": task_id=" + taskID + "\n\n")
+	c.Writer.Flush()
+	ticker := time.NewTicker(imageKeepAlive)
+	defer ticker.Stop()
+	for {
+		select {
+		case outcome := <-done:
+			if outcome.Err != nil {
+				_, body := imageErrorPayload(outcome.Err)
+				writeSSE(c, body)
+			} else {
+				response := h.imagesResponse(request, caller, outcome)
+				response["object"], response["model"] = "image.generation.result", request.Model
+				writeSSE(c, response)
+			}
+			c.Writer.WriteString("data: [DONE]\n\n")
+			c.Writer.Flush()
+			return
+		case <-ticker.C:
+			c.Writer.WriteString(": ping\n\n")
+			c.Writer.Flush()
+		case <-c.Request.Context().Done():
+			return
+		}
+	}
+}
+
+func (h *AIHandler) imagesResponse(request service.ImageRequest, caller service.Identity, outcome service.TaskOutcome) gin.H {
+	data := make([]gin.H, 0, len(outcome.Results))
+	for _, result := range outcome.Results {
 		item := gin.H{"revised_prompt": result.RevisedPrompt}
 		if request.ResponseFormat == "url" {
 			item["url"] = result.URL
 		} else {
 			item["b64_json"] = result.B64
 		}
+		if caller.LocalPaths && result.Local {
+			item["local_path"] = h.tasks.LocalPath(result.Rel)
+		}
 		data = append(data, item)
 	}
-	response := gin.H{"created": time.Now().Unix(), "data": data, "usage": service.ImageUsage(request, results)}
-	if request.Stream {
-		startSSE(c)
-		response["object"] = "image.generation.result"
-		response["model"] = request.Model
-		writeSSE(c, response)
-		c.Writer.WriteString("data: [DONE]\n\n")
-		c.Writer.Flush()
-		return
-	}
-	c.JSON(http.StatusOK, response)
+	return gin.H{"created": time.Now().Unix(), "data": data, "usage": service.ImageUsage(request, outcome.Results), "task_id": outcome.Task.ID}
 }
 
 func parseImageRequest(c *gin.Context) (service.ImageRequest, error) {
@@ -526,6 +593,8 @@ func parseImageRequest(c *gin.Context) (service.ImageRequest, error) {
 		if err != nil {
 			return result, errors.New("stream must be a boolean")
 		}
+		result.Async = flagValue(c.PostForm("async"))
+		result.CallbackURL = firstNonEmpty(c.PostForm("callback_url"), c.PostForm("webhook_url"))
 		if value := c.PostForm("history_id"); value != "" {
 			id, err := strconv.ParseInt(value, 10, 64)
 			if err != nil {
@@ -637,6 +706,10 @@ func parseImageRequest(c *gin.Context) (service.ImageRequest, error) {
 		result.TurnID = &id
 	}
 	result.Stream, _ = body["stream"].(bool)
+	result.Async = flagValue(body["async"])
+	callbackURL, _ := body["callback_url"].(string)
+	webhookURL, _ := body["webhook_url"].(string)
+	result.CallbackURL = firstNonEmpty(callbackURL, webhookURL)
 	for _, key := range []string{"images", "image", "image_url"} {
 		for _, reference := range imageReferences(body[key]) {
 			image, err := decodeImage(c.Request.Context(), reference)
@@ -656,6 +729,15 @@ func parseImageRequest(c *gin.Context) (service.ImageRequest, error) {
 	return validateImageRequest(c, result)
 }
 func validateImageRequest(c *gin.Context, result service.ImageRequest) (service.ImageRequest, error) {
+	if value, ok := c.GetQuery("async"); ok {
+		result.Async = flagValue(value)
+	}
+	if value := firstNonEmpty(c.Query("callback_url"), c.Query("webhook_url")); value != "" {
+		result.CallbackURL = value
+	}
+	if err := service.ValidateCallbackURL(result.CallbackURL); err != nil {
+		return result, err
+	}
 	if result.Prompt == "" {
 		return result, errors.New("prompt is required")
 	}
@@ -666,6 +748,29 @@ func validateImageRequest(c *gin.Context, result service.ImageRequest) (service.
 		return result, errors.New("image file or image_url is required")
 	}
 	return result, nil
+}
+
+// flagValue reads a boolean from JSON (true) or form/query text ("true", "1", "yes").
+func flagValue(value any) bool {
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case string:
+		switch strings.ToLower(strings.TrimSpace(typed)) {
+		case "1", "true", "yes", "on":
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func mapMessages(value any) []map[string]any {
@@ -1063,6 +1168,12 @@ func imageModalityRequested(value any) bool {
 }
 
 func writeImageError(c *gin.Context, err error) {
+	status, body := imageErrorPayload(err)
+	c.JSON(status, body)
+}
+
+// imageErrorPayload maps an image error to an HTTP status and an OpenAI-style error body.
+func imageErrorPayload(err error) (int, gin.H) {
 	status, errorType, code, param := http.StatusBadGateway, "server_error", "upstream_error", any(nil)
 	var imageErr *service.ImageError
 	if errors.As(err, &imageErr) {
@@ -1084,5 +1195,5 @@ func writeImageError(c *gin.Context, err error) {
 	} else if strings.Contains(lower, "backend-api/") || strings.Contains(lower, "status=") || strings.Contains(lower, "body=") || strings.Contains(lower, "chatgpt.com") || strings.Contains(lower, "upstreamhttperror") {
 		message = "The image generation request failed. Please try again later."
 	}
-	c.JSON(status, gin.H{"error": gin.H{"message": message, "type": errorType, "param": param, "code": code}})
+	return status, gin.H{"error": gin.H{"message": message, "type": errorType, "param": param, "code": code}}
 }

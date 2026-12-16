@@ -3,40 +3,87 @@
   "info": {
     "title": "ChatGPT2API",
     "version": "2.1.0",
-    "description": "OpenAI-compatible API for ChatGPT text, web search, image generation/editing and voice. Use any key from the panel's API Keys page (or the admin key) as a Bearer token. Image requests can take a while: keep client timeouts at 5 minutes or more."
+    "description": "OpenAI-compatible API for ChatGPT text, web search, image generation/editing and voice. Use any key from the panel's API Keys page (or the admin key) as a Bearer token.\n\n**Image jobs run as background tasks.** Every /v1/images request creates a task whose ID is returned in the `X-Task-Id` header (and as the first `: task_id=` line of a stream). A dropped connection does not cancel the job: fetch the result later with `GET /api/tasks?ids=<id>`, or list recent tasks with `GET /api/tasks`.\n\nThree ways to avoid long-lived connections: `async: true` (202 + poll), `callback_url` (signed webhook when done), or `stream: true` (SSE with a `: ping` comment every 10 seconds)."
   },
-  "servers": [{ "url": "/", "description": "This server" }],
-  "security": [{ "bearerAuth": [] }, { "apiKeyHeader": [] }],
+  "servers": [
+    {
+      "url": "/",
+      "description": "This server"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "apiKeyHeader": []
+    }
+  ],
   "tags": [
-    { "name": "Models" },
-    { "name": "Chat", "description": "Text, web search and image generation through chat-style endpoints." },
-    { "name": "Images" },
-    { "name": "Audio" },
-    { "name": "Tasks", "description": "Asynchronous image tasks created by the panel's Studio." },
-    { "name": "System" }
+    {
+      "name": "Models"
+    },
+    {
+      "name": "Chat",
+      "description": "Text, web search and image generation through chat-style endpoints."
+    },
+    {
+      "name": "Images"
+    },
+    {
+      "name": "Audio"
+    },
+    {
+      "name": "Tasks",
+      "description": "Asynchronous image tasks created by the panel's Studio."
+    },
+    {
+      "name": "System"
+    }
   ],
   "paths": {
     "/v1/models": {
       "get": {
-        "tags": ["Models"],
+        "tags": [
+          "Models"
+        ],
         "summary": "List models",
         "description": "Models available across the account pool. Image models have `type: image`.",
         "operationId": "listModels",
         "parameters": [
-          { "name": "refresh", "in": "query", "required": false, "description": "Re-fetch the model list from the accounts instead of using the cache.", "schema": { "type": "boolean", "default": false } }
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "description": "Re-fetch the model list from the accounts instead of using the cache.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
         ],
         "responses": {
           "200": {
             "description": "Model list",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ModelList" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            }
           },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       }
     },
     "/v1/chat/completions": {
       "post": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Chat completions",
         "description": "OpenAI Chat Completions compatible. Use an image model (e.g. `gpt-image-2.6`) to generate images; web search is triggered by `tools` or `web_search_options`. This is not a general-purpose chat proxy: function calling and other advanced options may be ignored.",
         "operationId": "createChatCompletion",
@@ -44,8 +91,18 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/ChatCompletionRequest" },
-              "example": { "model": "gpt-6-mini", "messages": [{ "role": "user", "content": "Hello!" }] }
+              "schema": {
+                "$ref": "#/components/schemas/ChatCompletionRequest"
+              },
+              "example": {
+                "model": "gpt-6-mini",
+                "messages": [
+                  {
+                    "role": "user",
+                    "content": "Hello!"
+                  }
+                ]
+              }
             }
           }
         },
@@ -53,18 +110,32 @@
           "200": {
             "description": "Completion. With `stream: true` the response is `text/event-stream` of `chat.completion.chunk` objects ending with `data: [DONE]`.",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/ChatCompletion" } },
-              "text/event-stream": { "schema": { "type": "string" } }
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCompletion"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "400": { "$ref": "#/components/responses/Error" },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       }
     },
     "/v1/responses": {
       "post": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Responses",
         "description": "OpenAI Responses API compatible for text, web search (`web_search` tool) and image generation (`image_generation` tool). Not a full Responses API proxy.",
         "operationId": "createResponse",
@@ -72,8 +143,18 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/ResponseRequest" },
-              "example": { "model": "gpt-6-mini", "input": "Latest ChatGPT news", "tools": [{ "type": "web_search" }] }
+              "schema": {
+                "$ref": "#/components/schemas/ResponseRequest"
+              },
+              "example": {
+                "model": "gpt-6-mini",
+                "input": "Latest ChatGPT news",
+                "tools": [
+                  {
+                    "type": "web_search"
+                  }
+                ]
+              }
             }
           }
         },
@@ -81,18 +162,32 @@
           "200": {
             "description": "Response object, or a `text/event-stream` of Responses events when `stream: true`.",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Response" } },
-              "text/event-stream": { "schema": { "type": "string" } }
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "400": { "$ref": "#/components/responses/Error" },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       }
     },
     "/v1/messages": {
       "post": {
-        "tags": ["Chat"],
+        "tags": [
+          "Chat"
+        ],
         "summary": "Messages (Anthropic-compatible)",
         "description": "Anthropic Messages API compatible endpoint backed by ChatGPT models, for clients that speak that protocol. Accepts the key as `x-api-key` as well as a Bearer token.",
         "operationId": "createMessage",
@@ -100,8 +195,19 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/MessagesRequest" },
-              "example": { "model": "gpt-6-mini", "max_tokens": 1024, "messages": [{ "role": "user", "content": "Hello!" }] }
+              "schema": {
+                "$ref": "#/components/schemas/MessagesRequest"
+              },
+              "example": {
+                "model": "gpt-6-mini",
+                "max_tokens": 1024,
+                "messages": [
+                  {
+                    "role": "user",
+                    "content": "Hello!"
+                  }
+                ]
+              }
             }
           }
         },
@@ -109,39 +215,178 @@
           "200": {
             "description": "Message, or a `text/event-stream` of Messages events when `stream: true`.",
             "content": {
-              "application/json": { "schema": { "type": "object", "additionalProperties": true } },
-              "text/event-stream": { "schema": { "type": "string" } }
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "400": { "$ref": "#/components/responses/Error" },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       }
     },
     "/v1/images/generations": {
       "post": {
-        "tags": ["Images"],
+        "tags": [
+          "Images"
+        ],
         "summary": "Generate images",
         "operationId": "createImage",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/ImageGenerationRequest" },
-              "example": { "model": "gpt-image-2.6", "prompt": "A minimalist product poster", "n": 1, "size": "1024x1024" }
+              "schema": {
+                "$ref": "#/components/schemas/ImageGenerationRequest"
+              },
+              "examples": {
+                "sync": {
+                  "summary": "Wait for the image",
+                  "value": {
+                    "model": "gpt-image-2.6",
+                    "prompt": "A minimalist product poster",
+                    "n": 1,
+                    "size": "1024x1024"
+                  }
+                },
+                "async": {
+                  "summary": "Return a task right away, notify by webhook",
+                  "value": {
+                    "model": "gpt-image-2.6",
+                    "prompt": "A red fox in the snow",
+                    "async": true,
+                    "callback_url": "https://your-app.example/hooks/images"
+                  }
+                }
+              }
             }
           }
         },
         "responses": {
-          "200": { "$ref": "#/components/responses/Images" },
-          "400": { "$ref": "#/components/responses/Error" },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "200": {
+            "$ref": "#/components/responses/Images"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "202": {
+            "$ref": "#/components/responses/Accepted"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyTasks"
+          }
+        },
+        "parameters": [
+          {
+            "name": "async",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Same as the `async` body field."
+          },
+          {
+            "name": "callback_url",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Same as the `callback_url` body field."
+          }
+        ],
+        "callbacks": {
+          "taskFinished": {
+            "{$request.body#/callback_url}": {
+              "post": {
+                "summary": "Task finished",
+                "description": "Sent once the task succeeds or fails. Verify `X-ChatGPT2API-Signature` = `sha256=` + hex(HMAC-SHA256(key, timestamp + \".\" + raw body)), where key is the API key used for the original request and timestamp is `X-ChatGPT2API-Timestamp`. Respond 2xx within 15 s; otherwise it is retried after 5 s, 30 s and 2 min. The outcome is stored in the task's `callback_status`.",
+                "parameters": [
+                  {
+                    "name": "X-ChatGPT2API-Event",
+                    "in": "header",
+                    "schema": {
+                      "type": "string",
+                      "enum": [
+                        "image.task.succeeded",
+                        "image.task.failed"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Task-Id",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer"
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Timestamp",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer"
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Signature",
+                    "in": "header",
+                    "schema": {
+                      "type": "string",
+                      "example": "sha256=b8569b78..."
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Delivery-Attempt",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4
+                    }
+                  }
+                ],
+                "requestBody": {
+                  "content": {
+                    "application/json": {
+                      "schema": {
+                        "$ref": "#/components/schemas/WebhookPayload"
+                      }
+                    }
+                  }
+                },
+                "responses": {
+                  "2XX": {
+                    "description": "Delivery acknowledged."
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
     "/v1/images/edits": {
       "post": {
-        "tags": ["Images"],
+        "tags": [
+          "Images"
+        ],
         "summary": "Edit images",
         "description": "Upload reference images as multipart form data, or pass image URLs in JSON.",
         "operationId": "createImageEdit",
@@ -149,25 +394,144 @@
           "required": true,
           "content": {
             "multipart/form-data": {
-              "schema": { "$ref": "#/components/schemas/ImageEditMultipart" },
-              "encoding": { "image": { "contentType": "image/png, image/jpeg, image/webp" } }
+              "schema": {
+                "$ref": "#/components/schemas/ImageEditMultipart"
+              },
+              "encoding": {
+                "image": {
+                  "contentType": "image/png, image/jpeg, image/webp"
+                }
+              }
             },
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/ImageEditJson" },
-              "example": { "model": "gpt-image-2.6", "prompt": "Turn this into a cyberpunk night scene", "images": [{ "image_url": "https://example.com/input.png" }] }
+              "schema": {
+                "$ref": "#/components/schemas/ImageEditJson"
+              },
+              "example": {
+                "model": "gpt-image-2.6",
+                "prompt": "Turn this into a cyberpunk night scene",
+                "images": [
+                  {
+                    "image_url": "https://example.com/input.png"
+                  }
+                ]
+              }
             }
           }
         },
         "responses": {
-          "200": { "$ref": "#/components/responses/Images" },
-          "400": { "$ref": "#/components/responses/Error" },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "200": {
+            "$ref": "#/components/responses/Images"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "202": {
+            "$ref": "#/components/responses/Accepted"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyTasks"
+          }
+        },
+        "parameters": [
+          {
+            "name": "async",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Same as the `async` body field."
+          },
+          {
+            "name": "callback_url",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uri"
+            },
+            "description": "Same as the `callback_url` body field."
+          }
+        ],
+        "callbacks": {
+          "taskFinished": {
+            "{$request.body#/callback_url}": {
+              "post": {
+                "summary": "Task finished",
+                "description": "Sent once the task succeeds or fails. Verify `X-ChatGPT2API-Signature` = `sha256=` + hex(HMAC-SHA256(key, timestamp + \".\" + raw body)), where key is the API key used for the original request and timestamp is `X-ChatGPT2API-Timestamp`. Respond 2xx within 15 s; otherwise it is retried after 5 s, 30 s and 2 min. The outcome is stored in the task's `callback_status`.",
+                "parameters": [
+                  {
+                    "name": "X-ChatGPT2API-Event",
+                    "in": "header",
+                    "schema": {
+                      "type": "string",
+                      "enum": [
+                        "image.task.succeeded",
+                        "image.task.failed"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Task-Id",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer"
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Timestamp",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer"
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Signature",
+                    "in": "header",
+                    "schema": {
+                      "type": "string",
+                      "example": "sha256=b8569b78..."
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Delivery-Attempt",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4
+                    }
+                  }
+                ],
+                "requestBody": {
+                  "content": {
+                    "application/json": {
+                      "schema": {
+                        "$ref": "#/components/schemas/WebhookPayload"
+                      }
+                    }
+                  }
+                },
+                "responses": {
+                  "2XX": {
+                    "description": "Delivery acknowledged."
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
     "/v1/audio/speech": {
       "post": {
-        "tags": ["Audio"],
+        "tags": [
+          "Audio"
+        ],
         "summary": "Text to speech",
         "description": "Requires accounts with voice access (Plus / Team / Pro).",
         "operationId": "createSpeech",
@@ -175,8 +539,15 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/SpeechRequest" },
-              "example": { "model": "gpt-tts", "input": "Hello, this is a speech synthesis test.", "voice": "alloy", "response_format": "mp3" }
+              "schema": {
+                "$ref": "#/components/schemas/SpeechRequest"
+              },
+              "example": {
+                "model": "gpt-tts",
+                "input": "Hello, this is a speech synthesis test.",
+                "voice": "alloy",
+                "response_format": "mp3"
+              }
             }
           }
         },
@@ -184,18 +555,34 @@
           "200": {
             "description": "Audio bytes",
             "content": {
-              "audio/mpeg": { "schema": { "type": "string", "format": "binary" } },
-              "audio/*": { "schema": { "type": "string", "format": "binary" } }
+              "audio/mpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
             }
           },
-          "400": { "$ref": "#/components/responses/Error" },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       }
     },
     "/v1/audio/transcriptions": {
       "post": {
-        "tags": ["Audio"],
+        "tags": [
+          "Audio"
+        ],
         "summary": "Speech to text",
         "operationId": "createTranscription",
         "requestBody": {
@@ -204,11 +591,29 @@
             "multipart/form-data": {
               "schema": {
                 "type": "object",
-                "required": ["file"],
+                "required": [
+                  "file"
+                ],
                 "properties": {
-                  "file": { "type": "string", "format": "binary", "description": "Audio file (mp3, wav, m4a, ogg, flac, webm)." },
-                  "model": { "type": "string", "default": "gpt-transcribe", "description": "Echoed back only." },
-                  "response_format": { "type": "string", "enum": ["json", "text"], "default": "json", "description": "`text` returns plain text." }
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Audio file (mp3, wav, m4a, ogg, flac, webm)."
+                  },
+                  "model": {
+                    "type": "string",
+                    "default": "gpt-transcribe",
+                    "description": "Echoed back only."
+                  },
+                  "response_format": {
+                    "type": "string",
+                    "enum": [
+                      "json",
+                      "text"
+                    ],
+                    "default": "json",
+                    "description": "`text` returns plain text."
+                  }
                 }
               }
             }
@@ -218,24 +623,61 @@
           "200": {
             "description": "Transcription",
             "content": {
-              "application/json": { "schema": { "type": "object", "properties": { "text": { "type": "string" } } } },
-              "text/plain": { "schema": { "type": "string" } }
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "400": { "$ref": "#/components/responses/Error" },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       }
     },
     "/api/tasks": {
       "get": {
-        "tags": ["Tasks"],
+        "tags": [
+          "Tasks"
+        ],
         "summary": "Task status",
-        "description": "Status and results of image tasks belonging to the calling key.",
+        "description": "Status and results of image tasks belonging to the calling key, newest first (up to 500 when `ids` is omitted). Includes tasks created by /v1/images calls, so a result can be recovered after a dropped connection.",
         "operationId": "listTasks",
         "parameters": [
-          { "name": "type", "in": "query", "required": false, "description": "Comma-separated task types.", "schema": { "type": "string", "example": "image_generation,image_edit" } },
-          { "name": "ids", "in": "query", "required": false, "description": "Comma-separated task IDs. Omit to list the caller's tasks.", "schema": { "type": "string", "example": "12,13" } }
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated task types.",
+            "schema": {
+              "type": "string",
+              "example": "image_generation,image_edit"
+            }
+          },
+          {
+            "name": "ids",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated task IDs. Omit to list the caller's tasks.",
+            "schema": {
+              "type": "string",
+              "example": "12,13"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -245,27 +687,54 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "items": { "type": "array", "items": { "$ref": "#/components/schemas/Task" } },
-                    "missing_ids": { "type": "array", "items": { "type": "string" }, "description": "Requested IDs that were not found." }
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Task"
+                      }
+                    },
+                    "missing_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Requested IDs that were not found."
+                    }
                   }
                 }
               }
             }
           },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       }
     },
     "/version": {
       "get": {
-        "tags": ["System"],
+        "tags": [
+          "System"
+        ],
         "summary": "Server version",
         "operationId": "getVersion",
         "security": [],
         "responses": {
           "200": {
             "description": "Version",
-            "content": { "application/json": { "schema": { "type": "object", "properties": { "version": { "type": "string", "example": "2.1.0" } } } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "example": "2.1.0"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -273,23 +742,88 @@
   },
   "components": {
     "securitySchemes": {
-      "bearerAuth": { "type": "http", "scheme": "bearer", "description": "A key from the API Keys page, or the admin key." },
-      "apiKeyHeader": { "type": "apiKey", "in": "header", "name": "x-api-key", "description": "Same key, for Anthropic-style clients." }
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A key from the API Keys page, or the admin key."
+      },
+      "apiKeyHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key",
+        "description": "Same key, for Anthropic-style clients."
+      }
     },
     "responses": {
       "Unauthorized": {
         "description": "Missing or invalid key",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       },
       "Error": {
         "description": "Invalid request or upstream failure",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       },
       "Images": {
         "description": "Generated images. With `stream: true` a single `image.generation.result` event is sent, followed by `data: [DONE]`.",
         "content": {
-          "application/json": { "schema": { "$ref": "#/components/schemas/ImagesResponse" } },
-          "text/event-stream": { "schema": { "type": "string" } }
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ImagesResponse"
+            }
+          },
+          "text/event-stream": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "headers": {
+          "X-Task-Id": {
+            "$ref": "#/components/headers/X-Task-Id"
+          }
+        }
+      },
+      "Accepted": {
+        "description": "`async: true`: the task was created and runs in the background. Poll the `Location` / `poll_url`, or wait for the callback.",
+        "headers": {
+          "X-Task-Id": {
+            "$ref": "#/components/headers/X-Task-Id"
+          },
+          "Location": {
+            "description": "Polling URL for the task.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/AsyncTask"
+            }
+          }
+        }
+      },
+      "TooManyTasks": {
+        "description": "`async: true` only: the key already has 10 queued or running tasks.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
         }
       }
     },
@@ -297,24 +831,58 @@
       "Error": {
         "type": "object",
         "properties": {
-          "detail": { "type": "object", "properties": { "error": { "type": "string" } } },
-          "error": { "description": "OpenAI-style error object, on some endpoints.", "oneOf": [{ "type": "string" }, { "type": "object", "additionalProperties": true }] }
+          "detail": {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            }
+          },
+          "error": {
+            "description": "OpenAI-style error object, on some endpoints.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "additionalProperties": true
+              }
+            ]
+          }
         }
       },
       "ModelList": {
         "type": "object",
         "properties": {
-          "object": { "type": "string", "const": "list" },
+          "object": {
+            "type": "string",
+            "const": "list"
+          },
           "data": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "id": { "type": "string", "example": "gpt-6-mini" },
-                "object": { "type": "string", "const": "model" },
-                "created": { "type": "integer" },
-                "owned_by": { "type": "string" },
-                "type": { "type": "string", "description": "`image` for image models." }
+                "id": {
+                  "type": "string",
+                  "example": "gpt-6-mini"
+                },
+                "object": {
+                  "type": "string",
+                  "const": "model"
+                },
+                "created": {
+                  "type": "integer"
+                },
+                "owned_by": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "description": "`image` for image models."
+                }
               }
             }
           }
@@ -322,127 +890,393 @@
       },
       "Message": {
         "type": "object",
-        "required": ["role", "content"],
+        "required": [
+          "role",
+          "content"
+        ],
         "properties": {
-          "role": { "type": "string", "enum": ["system", "developer", "user", "assistant"] },
+          "role": {
+            "type": "string",
+            "enum": [
+              "system",
+              "developer",
+              "user",
+              "assistant"
+            ]
+          },
           "content": {
             "description": "Text, or an array of content parts (`text`, `image_url`).",
-            "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "object", "additionalProperties": true } }]
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            ]
           }
         }
       },
       "ChatCompletionRequest": {
         "type": "object",
-        "required": ["messages"],
+        "required": [
+          "messages"
+        ],
         "additionalProperties": true,
         "properties": {
-          "model": { "type": "string", "default": "auto", "description": "Model ID from /v1/models. Image models generate images." },
-          "messages": { "type": "array", "items": { "$ref": "#/components/schemas/Message" } },
-          "stream": { "type": "boolean", "default": false },
-          "n": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Number of images, for image models." },
-          "tools": { "type": "array", "items": { "type": "object", "additionalProperties": true }, "description": "`web_search`, `web_search_preview` or `web_search_preview_2025_03_11` enable web search." },
-          "web_search_options": { "type": "object", "additionalProperties": true, "description": "Presence enables web search." },
-          "thinking_effort": { "type": "string", "description": "e.g. low, medium, high, standard, extended, xhigh, max, ultra. `auto` sends nothing. Availability depends on the account's plan." },
-          "reasoning_effort": { "type": "string", "description": "Alias accepted by OpenAI clients." }
+          "model": {
+            "type": "string",
+            "default": "auto",
+            "description": "Model ID from /v1/models. Image models generate images."
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
+          },
+          "stream": {
+            "type": "boolean",
+            "default": false
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4,
+            "description": "Number of images, for image models."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "description": "`web_search`, `web_search_preview` or `web_search_preview_2025_03_11` enable web search."
+          },
+          "web_search_options": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Presence enables web search."
+          },
+          "thinking_effort": {
+            "type": "string",
+            "description": "e.g. low, medium, high, standard, extended, xhigh, max, ultra. `auto` sends nothing. Availability depends on the account's plan."
+          },
+          "reasoning_effort": {
+            "type": "string",
+            "description": "Alias accepted by OpenAI clients."
+          }
         }
       },
       "ChatCompletion": {
         "type": "object",
         "additionalProperties": true,
         "properties": {
-          "id": { "type": "string" },
-          "object": { "type": "string", "const": "chat.completion" },
-          "created": { "type": "integer" },
-          "model": { "type": "string" },
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "const": "chat.completion"
+          },
+          "created": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
           "choices": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "index": { "type": "integer" },
-                "message": { "$ref": "#/components/schemas/Message" },
-                "finish_reason": { "type": "string" }
+                "index": {
+                  "type": "integer"
+                },
+                "message": {
+                  "$ref": "#/components/schemas/Message"
+                },
+                "finish_reason": {
+                  "type": "string"
+                }
               }
             }
           },
-          "usage": { "type": "object", "additionalProperties": true }
+          "usage": {
+            "type": "object",
+            "additionalProperties": true
+          }
         }
       },
       "ResponseRequest": {
         "type": "object",
-        "required": ["input"],
+        "required": [
+          "input"
+        ],
         "additionalProperties": true,
         "properties": {
-          "model": { "type": "string" },
-          "input": { "description": "Text or an array of input items.", "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "object", "additionalProperties": true } }, { "type": "object", "additionalProperties": true }] },
-          "instructions": { "type": "string" },
-          "tools": { "type": "array", "items": { "type": "object", "additionalProperties": true }, "description": "`image_generation`, `web_search`, `web_search_preview`, `web_search_preview_2025_03_11`." },
-          "reasoning": { "type": "object", "properties": { "effort": { "type": "string" } } },
-          "stream": { "type": "boolean", "default": false }
+          "model": {
+            "type": "string"
+          },
+          "input": {
+            "description": "Text or an array of input items.",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": true
+              }
+            ]
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "description": "`image_generation`, `web_search`, `web_search_preview`, `web_search_preview_2025_03_11`."
+          },
+          "reasoning": {
+            "type": "object",
+            "properties": {
+              "effort": {
+                "type": "string"
+              }
+            }
+          },
+          "stream": {
+            "type": "boolean",
+            "default": false
+          }
         }
       },
       "Response": {
         "type": "object",
         "additionalProperties": true,
         "properties": {
-          "id": { "type": "string" },
-          "object": { "type": "string", "const": "response" },
-          "model": { "type": "string" },
-          "status": { "type": "string" },
-          "output": { "type": "array", "items": { "type": "object", "additionalProperties": true } }
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "const": "response"
+          },
+          "model": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "output": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
         }
       },
       "MessagesRequest": {
         "type": "object",
-        "required": ["messages"],
+        "required": [
+          "messages"
+        ],
         "additionalProperties": true,
         "properties": {
-          "model": { "type": "string" },
-          "system": { "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "object", "additionalProperties": true } }] },
-          "messages": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
-          "max_tokens": { "type": "integer" },
-          "stream": { "type": "boolean", "default": false },
-          "tools": { "type": "array", "items": { "type": "object", "additionalProperties": true } }
+          "model": {
+            "type": "string"
+          },
+          "system": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            ]
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "max_tokens": {
+            "type": "integer"
+          },
+          "stream": {
+            "type": "boolean",
+            "default": false
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
         }
       },
       "ImageOptions": {
         "type": "object",
         "properties": {
-          "model": { "type": "string", "default": "gpt-image-2.6", "description": "Image model from /v1/models." },
-          "prompt": { "type": "string" },
-          "n": { "type": "integer", "minimum": 1, "maximum": 4, "default": 1 },
-          "size": { "type": "string", "description": "e.g. 1024x1024, 1536x1024, 1024x1536, or auto. Converted to the closest aspect ratio.", "example": "1024x1024" },
-          "quality": { "type": "string", "enum": ["auto", "low", "medium", "high"], "default": "auto", "description": "Passed to the model as a quality hint." },
-          "response_format": { "type": "string", "enum": ["b64_json", "url"], "default": "b64_json" },
-          "stream": { "type": "boolean", "default": false }
+          "model": {
+            "type": "string",
+            "default": "gpt-image-2.6",
+            "description": "Image model from /v1/models."
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4,
+            "default": 1
+          },
+          "size": {
+            "type": "string",
+            "description": "e.g. 1024x1024, 1536x1024, 1024x1536, or auto. Converted to the closest aspect ratio.",
+            "example": "1024x1024"
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "low",
+              "medium",
+              "high"
+            ],
+            "default": "auto",
+            "description": "Passed to the model as a quality hint."
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "b64_json",
+              "url"
+            ],
+            "default": "b64_json"
+          },
+          "stream": {
+            "type": "boolean",
+            "default": false,
+            "description": "Respond as SSE. The first line is `: task_id=<id>`, then `: ping` every 10 s, then one `data:` event with the result (or an `error` object) and `data: [DONE]`."
+          },
+          "async": {
+            "type": "boolean",
+            "default": false,
+            "description": "Return 202 with the task immediately instead of waiting. Also accepted as the `?async=true` query parameter."
+          },
+          "callback_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "When the task finishes (success or failure), POST the task here. See the `taskFinished` callback. Alias: `webhook_url`. Also accepted as a query parameter."
+          }
         }
       },
       "ImageGenerationRequest": {
-        "allOf": [{ "$ref": "#/components/schemas/ImageOptions" }, { "type": "object", "required": ["prompt"] }]
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ImageOptions"
+          },
+          {
+            "type": "object",
+            "required": [
+              "prompt"
+            ]
+          }
+        ]
       },
       "ImageEditMultipart": {
         "allOf": [
-          { "$ref": "#/components/schemas/ImageOptions" },
+          {
+            "$ref": "#/components/schemas/ImageOptions"
+          },
           {
             "type": "object",
-            "required": ["prompt"],
+            "required": [
+              "prompt"
+            ],
             "properties": {
-              "image": { "type": "array", "items": { "type": "string", "format": "binary" }, "description": "One or more reference images. `image[]`, `images` and `images[]` are accepted too." },
-              "image_url": { "type": "array", "items": { "type": "string", "format": "uri" }, "description": "Reference image URLs; repeat the field for several." },
-              "mask": { "type": "string", "format": "binary" }
+              "image": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "description": "One or more reference images. `image[]`, `images` and `images[]` are accepted too."
+              },
+              "image_url": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "description": "Reference image URLs; repeat the field for several."
+              },
+              "mask": {
+                "type": "string",
+                "format": "binary"
+              }
             }
           }
         ]
       },
       "ImageEditJson": {
         "allOf": [
-          { "$ref": "#/components/schemas/ImageOptions" },
+          {
+            "$ref": "#/components/schemas/ImageOptions"
+          },
           {
             "type": "object",
-            "required": ["prompt", "images"],
+            "required": [
+              "prompt",
+              "images"
+            ],
             "properties": {
-              "images": { "type": "array", "items": { "type": "object", "properties": { "image_url": { "type": "string", "description": "http(s) URL or data URL." } } } },
-              "mask": { "type": "object", "properties": { "image_url": { "type": "string" } } }
+              "images": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "image_url": {
+                      "type": "string",
+                      "description": "http(s) URL or data URL."
+                    }
+                  }
+                }
+              },
+              "mask": {
+                "type": "object",
+                "properties": {
+                  "image_url": {
+                    "type": "string"
+                  }
+                }
+              }
             }
           }
         ]
@@ -450,49 +1284,223 @@
       "ImagesResponse": {
         "type": "object",
         "properties": {
-          "created": { "type": "integer" },
+          "created": {
+            "type": "integer"
+          },
           "data": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "b64_json": { "type": "string", "description": "Base64 image, when response_format is b64_json." },
-                "url": { "type": "string", "description": "Image URL, when response_format is url." },
-                "revised_prompt": { "type": "string" }
+                "b64_json": {
+                  "type": "string",
+                  "description": "Base64 image, when response_format is b64_json."
+                },
+                "url": {
+                  "type": "string",
+                  "description": "Image URL, when response_format is url."
+                },
+                "revised_prompt": {
+                  "type": "string"
+                },
+                "local_path": {
+                  "type": "string",
+                  "description": "Absolute path of the file on the server. Only when the API key has \"Return local file paths\" enabled and the image is stored locally."
+                }
               }
             }
           },
-          "usage": { "type": "object", "additionalProperties": true }
+          "usage": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "task_id": {
+            "type": "integer",
+            "description": "Task that produced these images; also in the X-Task-Id header."
+          }
         }
       },
       "SpeechRequest": {
         "type": "object",
-        "required": ["input"],
+        "required": [
+          "input"
+        ],
         "properties": {
-          "model": { "type": "string", "default": "gpt-tts", "description": "Echoed back only." },
-          "input": { "type": "string", "maxLength": 4000 },
+          "model": {
+            "type": "string",
+            "default": "gpt-tts",
+            "description": "Echoed back only."
+          },
+          "input": {
+            "type": "string",
+            "maxLength": 4000
+          },
           "voice": {
             "type": "string",
             "default": "cove",
             "description": "ChatGPT voices, or OpenAI voice names mapped to them.",
-            "enum": ["juniper", "maple", "cove", "breeze", "orbit", "glimmer", "ember", "fathom", "vale", "alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"]
+            "enum": [
+              "juniper",
+              "maple",
+              "cove",
+              "breeze",
+              "orbit",
+              "glimmer",
+              "ember",
+              "fathom",
+              "vale",
+              "alloy",
+              "ash",
+              "coral",
+              "echo",
+              "fable",
+              "onyx",
+              "nova",
+              "sage",
+              "shimmer"
+            ]
           },
-          "response_format": { "type": "string", "enum": ["mp3", "opus", "aac", "flac", "wav"], "default": "mp3" },
-          "email": { "type": "string", "description": "Optional: use this specific pool account." }
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "mp3",
+              "opus",
+              "aac",
+              "flac",
+              "wav"
+            ],
+            "default": "mp3"
+          },
+          "email": {
+            "type": "string",
+            "description": "Optional: use this specific pool account."
+          }
         }
       },
       "Task": {
         "type": "object",
         "additionalProperties": true,
         "properties": {
-          "id": { "type": "integer" },
-          "type": { "type": "string", "enum": ["image_generation", "image_edit"] },
-          "status": { "type": "string", "enum": ["queued", "running", "success", "error"] },
-          "progress": { "type": "string" },
-          "error": { "type": "string" },
-          "elapsed_seconds": { "type": "number" },
-          "duration_ms": { "type": "integer" },
-          "results": { "type": "array", "items": { "type": "object", "properties": { "url": { "type": "string" } }, "additionalProperties": true } }
+          "id": {
+            "type": "integer"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "image_generation",
+              "image_edit"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "success",
+              "error"
+            ]
+          },
+          "progress": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "elapsed_seconds": {
+            "type": "number"
+          },
+          "duration_ms": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "local_path": {
+                  "type": "string",
+                  "description": "Absolute file path, when the key has \"Return local file paths\" enabled."
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "callback_url": {
+            "type": "string"
+          },
+          "callback_status": {
+            "type": "string",
+            "description": "Empty until delivery is attempted, then `delivered` or `failed: <reason>`."
+          },
+          "history_id": {
+            "type": "integer"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "AsyncTask": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Task"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "object": {
+                "type": "string",
+                "const": "image.task"
+              },
+              "task_id": {
+                "type": "integer"
+              },
+              "poll_url": {
+                "type": "string",
+                "example": "/api/tasks?ids=123"
+              }
+            }
+          }
+        ]
+      },
+      "WebhookPayload": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "enum": [
+              "image.task.succeeded",
+              "image.task.failed"
+            ]
+          },
+          "task": {
+            "$ref": "#/components/schemas/Task"
+          }
+        }
+      }
+    },
+    "headers": {
+      "X-Task-Id": {
+        "description": "ID of the background task running this request.",
+        "schema": {
+          "type": "integer"
         }
       }
     }

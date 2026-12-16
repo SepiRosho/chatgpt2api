@@ -59,10 +59,16 @@ type ImageRequest struct {
 	Masks          [][]byte
 	MaskNames      []string
 	MaskMIMEs      []string
+	// Async returns a task immediately instead of waiting for the images.
+	Async bool
+	// CallbackURL receives a signed POST when the task finishes.
+	CallbackURL string
 }
 type ImageResult struct {
 	B64           string
 	URL           string
+	Rel           string // path relative to data/images
+	Local         bool   // stored on this server's disk
 	RevisedPrompt string
 }
 type ImageError struct {
@@ -334,7 +340,7 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 		imageErr.ConversationID, imageErr.AccountEmail = conversationID, email
 		return ImageResult{}, true, imageErr
 	}
-	result := ImageResult{B64: base64.StdEncoding.EncodeToString(data), URL: stored.URL, RevisedPrompt: request.Prompt}
+	result := ImageResult{B64: base64.StdEncoding.EncodeToString(data), URL: stored.URL, Rel: stored.Rel, Local: stored.Storage != "webdav", RevisedPrompt: request.Prompt}
 	callLog.Add("图片已保存", map[string]any{"position": index, "url": stored.URL})
 	success = true
 	return result, false, nil

@@ -48,7 +48,7 @@ func (h *AuthHandler) create(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, errors.New("请输入新的专用密钥"))
 		return
 	}
-	item, err := h.service.Create(c.Request.Context(), body.Name, body.Key, body.Plan, body.Route)
+	item, err := h.service.Create(c.Request.Context(), body.Name, body.Key, body.Plan, body.Route, body.LocalPaths)
 	if err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
@@ -59,11 +59,11 @@ func (h *AuthHandler) create(c *gin.Context) {
 
 func (h *AuthHandler) update(c *gin.Context) {
 	var body UpdateAPIKeyRequest
-	if err := c.ShouldBindJSON(&body); err != nil || body.Name == nil && body.Enabled == nil && body.Key == nil && len(body.Plan) == 0 && len(body.Route) == 0 {
+	if err := c.ShouldBindJSON(&body); err != nil || body.Name == nil && body.Enabled == nil && body.Key == nil && len(body.Plan) == 0 && len(body.Route) == 0 && body.LocalPaths == nil {
 		writeError(c, http.StatusBadRequest, errors.New("还没有检测到改动，请修改后再保存"))
 		return
 	}
-	item, err := h.service.Update(c.Request.Context(), c.Param("keyID"), body.Name, body.Enabled, body.Key, body.Plan, body.Route)
+	item, err := h.service.Update(c.Request.Context(), c.Param("keyID"), body.Name, body.Enabled, body.Key, body.Plan, body.Route, body.LocalPaths)
 	if errors.Is(err, repository.ErrNotFound) {
 		writeError(c, http.StatusNotFound, errors.New("这条用户密钥不存在，可能已经被删除"))
 		return
@@ -90,7 +90,7 @@ func (h *AuthHandler) delete(c *gin.Context) {
 }
 
 func toAPIKeyResponse(item repository.APIKey) APIKeyResponse {
-	return APIKeyResponse{ID: item.ID, Name: item.Name, Role: item.Role, Key: item.Key, Plan: strings.Split(item.Plan, ","), Route: strings.Split(item.Route, ","), Enabled: item.Enabled, CreatedAt: item.CreatedAt, LastUsedAt: item.LastUsedAt}
+	return APIKeyResponse{ID: item.ID, Name: item.Name, Role: item.Role, Key: item.Key, Plan: strings.Split(item.Plan, ","), Route: strings.Split(item.Route, ","), Enabled: item.Enabled, LocalPaths: item.LocalPaths, CreatedAt: item.CreatedAt, LastUsedAt: item.LastUsedAt}
 }
 
 func toAPIKeyResponses(items []repository.APIKey) []APIKeyResponse {
@@ -109,6 +109,7 @@ type APIKeyResponse struct {
 	Plan       []string   `json:"plan"`
 	Route      []string   `json:"route"`
 	Enabled    bool       `json:"enabled"`
+	LocalPaths bool       `json:"local_paths"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
 }
@@ -117,6 +118,8 @@ type CreateAPIKeyRequest struct {
 	Key   string `json:"key" binding:"required"`
 	Plan  []string `json:"plan" binding:"required,min=1,dive,oneof=free plus team pro"`
 	Route []string `json:"route" binding:"required,min=1,dive,oneof=web codex"`
+	// LocalPaths adds the absolute file path of generated images to API responses.
+	LocalPaths bool `json:"local_paths"`
 }
 type UpdateAPIKeyRequest struct {
 	Name    *string `json:"name"`
@@ -124,4 +127,5 @@ type UpdateAPIKeyRequest struct {
 	Key     *string `json:"key"`
 	Plan    []string `json:"plan" binding:"omitempty,dive,oneof=free plus team pro"`
 	Route   []string `json:"route" binding:"omitempty,dive,oneof=web codex"`
+	LocalPaths *bool `json:"local_paths"`
 }

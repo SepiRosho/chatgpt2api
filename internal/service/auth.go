@@ -21,6 +21,10 @@ type Identity struct {
 	Role  string
 	Plans  []string
 	Routes []string
+	// LocalPaths adds the absolute file path of generated images to API responses.
+	LocalPaths bool
+	// Secret is the key the caller authenticated with; it signs webhook deliveries. Never serialize it.
+	Secret string
 }
 
 type AuthService struct {
@@ -68,7 +72,7 @@ func (s *AuthService) Authenticate(ctx context.Context, authorization string, to
 		return Identity{}, ErrUnauthorized
 	}
 	if subtle.ConstantTimeCompare([]byte(key), []byte(s.adminKey)) == 1 {
-		return Identity{ID: "admin", Name: "管理员", Role: "admin", Routes: []string{"web"}}, nil
+		return Identity{ID: "admin", Name: "管理员", Role: "admin", Routes: []string{"web"}, Secret: key}, nil
 	}
 	item, err := s.apiKey(ctx, key)
 	if errors.Is(err, repository.ErrNotFound) {
@@ -82,14 +86,14 @@ func (s *AuthService) Authenticate(ctx context.Context, authorization string, to
 			return Identity{}, err
 		}
 	}
-	return Identity{ID: item.ID, Name: item.Name, Role: item.Role, Plans: strings.Split(item.Plan, ","), Routes: strings.Split(item.Route, ",")}, nil
+	return Identity{ID: item.ID, Name: item.Name, Role: item.Role, Plans: strings.Split(item.Plan, ","), Routes: strings.Split(item.Route, ","), LocalPaths: item.LocalPaths, Secret: key}, nil
 }
 
 func (s *AuthService) List(ctx context.Context) ([]repository.APIKey, error) {
 	return s.repo.APIKeys(ctx, "user")
 }
 
-func (s *AuthService) Create(ctx context.Context, name string, key string, plan []string, route []string) (repository.APIKey, error) {
+func (s *AuthService) Create(ctx context.Context, name string, key string, plan []string, route []string, localPaths bool) (repository.APIKey, error) {
 	if key == "" {
 		return repository.APIKey{}, errors.New("请输入新的专用密钥")
 	}
@@ -107,11 +111,11 @@ func (s *AuthService) Create(ctx context.Context, name string, key string, plan 
 	if err != nil {
 		return repository.APIKey{}, err
 	}
-	item := repository.APIKey{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), Name: name, Role: "user", Key: key, Plan: strings.Join(plan, ","), Route: strings.Join(route, ","), Enabled: true, CreatedAt: time.Now().UTC()}
+	item := repository.APIKey{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), Name: name, Role: "user", Key: key, Plan: strings.Join(plan, ","), Route: strings.Join(route, ","), Enabled: true, LocalPaths: localPaths, CreatedAt: time.Now().UTC()}
 	return item, s.repo.SaveAPIKey(ctx, item)
 }
 
-func (s *AuthService) Update(ctx context.Context, id string, name *string, enabled *bool, key *string, plan []string, route []string) (repository.APIKey, error) {
+func (s *AuthService) Update(ctx context.Context, id string, name *string, enabled *bool, key *string, plan []string, route []string, localPaths *bool) (repository.APIKey, error) {
 	item, err := s.repo.APIKeyByID(ctx, id)
 	if err != nil {
 		return repository.APIKey{}, err
@@ -146,6 +150,9 @@ func (s *AuthService) Update(ctx context.Context, id string, name *string, enabl
 	}
 	if len(route) > 0 {
 		item.Route = strings.Join(route, ",")
+	}
+	if localPaths != nil {
+		item.LocalPaths = *localPaths
 	}
 	err = s.repo.SaveAPIKey(ctx, item)
 	s.clearKeys()
