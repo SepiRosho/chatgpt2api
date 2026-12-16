@@ -5,14 +5,17 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/basketikun/chatgpt2api/internal/config"
@@ -21,10 +24,27 @@ import (
 
 const maxActiveTasks = 10
 
+// idempotencyWindow is how long an Idempotency-Key keeps pointing at its task.
+const idempotencyWindow = 24 * time.Hour
+
 var ErrTooManyTasks = errors.New("进行中的任务太多了，请等一部分完成后再提交")
 
 // ErrInvalidCallbackURL is returned when callback_url is not an absolute http(s) URL.
 var ErrInvalidCallbackURL = errors.New("callback_url must be an absolute http or https URL")
+
+// ErrCallbackNotAllowed is returned when callback_url's host is not in the webhook allowlist.
+var ErrCallbackNotAllowed = errors.New("callback_url host is not in the allowed webhook hosts (Settings > API & webhooks)")
+
+// ErrIdempotencyMismatch is returned when an Idempotency-Key is reused for a different request.
+var ErrIdempotencyMismatch = errors.New("Idempotency-Key was already used for a different request in the last 24 hours")
+
+// LimitError reports that a per-key limit was reached.
+type LimitError struct {
+	Code    string // daily_image_limit_exceeded or concurrency_limit_exceeded
+	Message string
+}
+
+func (e *LimitError) Error() string { return e.Message }
 
 // Webhook delivery: first attempt immediately, then retries after these delays.
 var webhookRetryDelays = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute}
@@ -34,6 +54,13 @@ type TaskService struct {
 	ai      *AIService
 	config  *config.Config
 	webhook *http.Client
+
+	// submitMu serializes the limit/idempotency checks with task creation, so two
+	// simultaneous requests can't both pass a limit or both create a task for one key.
+	submitMu sync.Mutex
+	// waiters receive the outcome of a running task; see subscribe/publish.
+	waitMu  sync.Mutex
+	waiters map[int64][]chan TaskOutcome
 }
 
 // TaskOptions describes how a task was submitted.
@@ -43,13 +70,24 @@ type TaskOptions struct {
 	Summary  string
 	// CallbackURL receives a signed POST with the task when it finishes.
 	CallbackURL string
-	// Unlimited skips the per-key active task limit (used for synchronous /v1 calls,
-	// which were never limited before they ran as tasks).
+	// IdempotencyKey makes retries of the same request return the original task.
+	IdempotencyKey string
+	// Unlimited skips the default active-task limit (used for synchronous /v1 calls,
+	// which were never limited before they ran as tasks). Per-key limits still apply.
 	Unlimited bool
 }
 
-// TaskOutcome is delivered once when a task finishes. Results carry base64 data,
-// which the stored task does not keep.
+// Submission is the result of SubmitImage.
+type Submission struct {
+	Task repository.Task
+	// Done receives the outcome exactly once.
+	Done <-chan TaskOutcome
+	// Replayed is true when an Idempotency-Key matched an earlier task.
+	Replayed bool
+}
+
+// TaskOutcome is delivered once when a task finishes. Results from a live run carry
+// base64 data; results rebuilt from storage (replays) don't, see ImageBase64.
 type TaskOutcome struct {
 	Task    repository.Task
 	Results []ImageResult
@@ -57,7 +95,12 @@ type TaskOutcome struct {
 }
 
 func NewTaskService(repo *repository.Repository, ai *AIService, config *config.Config) *TaskService {
-	return &TaskService{repo: repo, ai: ai, config: config, webhook: &http.Client{Timeout: 15 * time.Second}}
+	client := &http.Client{
+		Timeout: 15 * time.Second,
+		// Never follow redirects: an allowed host could otherwise forward the webhook anywhere.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return &TaskService{repo: repo, ai: ai, config: config, webhook: client, waiters: map[int64][]chan TaskOutcome{}}
 }
 
 func (s *TaskService) List(ctx context.Context, ownerID string, ids []int64, types []string) ([]repository.Task, []int64, error) {
@@ -81,6 +124,11 @@ func (s *TaskService) List(ctx context.Context, ownerID string, ids []int64, typ
 	return items, missing, nil
 }
 
+// ImagesUsed24h is the number of images the owner requested in the last 24 hours (failures excluded).
+func (s *TaskService) ImagesUsed24h(ctx context.Context, ownerID string) (int64, error) {
+	return s.repo.ImagesRequestedSince(ctx, ownerID, time.Now().UTC().Add(-24*time.Hour))
+}
+
 // ValidateCallbackURL accepts an empty value or an absolute http(s) URL.
 func ValidateCallbackURL(value string) error {
 	if value == "" {
@@ -93,23 +141,77 @@ func ValidateCallbackURL(value string) error {
 	return nil
 }
 
+// CallbackAllowed checks callback_url against the webhook allowlist. Patterns: exact host,
+// "*.example.com" (subdomains only), an IP, or a CIDR range (matched against IP literals;
+// hostnames are not resolved). An empty allowlist allows every host.
+func CallbackAllowed(allowed []string, value string) error {
+	if value == "" {
+		return nil
+	}
+	if err := ValidateCallbackURL(value); err != nil {
+		return err
+	}
+	patterns := make([]string, 0, len(allowed))
+	for _, pattern := range allowed {
+		if pattern = strings.ToLower(strings.TrimSpace(pattern)); pattern != "" {
+			patterns = append(patterns, pattern)
+		}
+	}
+	if len(patterns) == 0 {
+		return nil
+	}
+	parsed, _ := url.Parse(value)
+	host := strings.ToLower(parsed.Hostname())
+	ip := net.ParseIP(host)
+	for _, pattern := range patterns {
+		switch {
+		case strings.Contains(pattern, "/"):
+			if _, network, err := net.ParseCIDR(pattern); err == nil && ip != nil && network.Contains(ip) {
+				return nil
+			}
+		case strings.HasPrefix(pattern, "*."):
+			if strings.HasSuffix(host, pattern[1:]) && host != pattern[2:] {
+				return nil
+			}
+		case host == pattern:
+			return nil
+		case ip != nil && net.ParseIP(pattern) != nil && net.ParseIP(pattern).Equal(ip):
+			return nil
+		}
+	}
+	return ErrCallbackNotAllowed
+}
+
 // SubmitImage stores a task and runs it in the background, independent of the caller's
-// connection. The returned channel receives the outcome exactly once.
-func (s *TaskService) SubmitImage(ctx context.Context, identity Identity, request ImageRequest, historyID *int64, turnID *int64, kind string, options TaskOptions) (repository.Task, <-chan TaskOutcome, error) {
+// connection. With an Idempotency-Key that matches a task from the last 24 hours, it
+// returns that task instead of starting a new one.
+func (s *TaskService) SubmitImage(ctx context.Context, identity Identity, request ImageRequest, historyID *int64, turnID *int64, kind string, options TaskOptions) (Submission, error) {
 	if request.Model == "" || request.Model == "auto" {
 		request.Model = s.config.ImageModelName
 	}
-	if err := ValidateCallbackURL(options.CallbackURL); err != nil {
-		return repository.Task{}, nil, err
+	if err := CallbackAllowed(s.config.WebhookAllowedHosts, options.CallbackURL); err != nil {
+		return Submission{}, err
 	}
-	if !options.Unlimited {
-		active, err := s.repo.CountActiveTasks(ctx, identity.ID)
-		if err != nil {
-			return repository.Task{}, nil, err
+	s.submitMu.Lock()
+	defer s.submitMu.Unlock()
+	if options.IdempotencyKey != "" {
+		existing, err := s.repo.TaskByIdempotencyKey(ctx, identity.ID, options.IdempotencyKey)
+		switch {
+		case err == nil && time.Since(existing.CreatedAt) < idempotencyWindow:
+			if existing.Type != kind || existing.Prompt != request.Prompt {
+				return Submission{}, ErrIdempotencyMismatch
+			}
+			return Submission{Task: existing, Done: s.subscribe(existing), Replayed: true}, nil
+		case err == nil:
+			if err := s.repo.ReleaseIdempotencyKey(ctx, existing.ID); err != nil {
+				return Submission{}, err
+			}
+		case !errors.Is(err, repository.ErrNotFound):
+			return Submission{}, err
 		}
-		if active >= maxActiveTasks {
-			return repository.Task{}, nil, ErrTooManyTasks
-		}
+	}
+	if err := s.checkLimits(ctx, identity, request, options); err != nil {
+		return Submission{}, err
 	}
 	if s.config.BaseURL != "" {
 		request.BaseURL = s.config.BaseURL
@@ -122,9 +224,13 @@ func (s *TaskService) SubmitImage(ctx context.Context, identity Identity, reques
 	}
 	now := time.Now().UTC()
 	item := repository.Task{OwnerID: identity.ID, HistoryID: historyID, TurnID: turnID, Title: taskTitle, Type: kind, Status: "queued", Prompt: request.Prompt, Model: request.Model, Size: request.Size, Quality: request.Quality, OutputCount: request.Count, BaseURL: request.BaseURL, CallbackURL: options.CallbackURL, CreatedAt: now, UpdatedAt: now}
+	if options.IdempotencyKey != "" {
+		key := options.IdempotencyKey
+		item.IdempotencyKey = &key
+	}
 	item, err := s.repo.SaveTask(ctx, item)
 	if err != nil {
-		return item, nil, err
+		return Submission{}, err
 	}
 	if item.HistoryID == nil {
 		item.HistoryID = &item.ID
@@ -134,14 +240,106 @@ func (s *TaskService) SubmitImage(ctx context.Context, identity Identity, reques
 	}
 	item, err = s.repo.SaveTask(ctx, item)
 	if err != nil {
-		return item, nil, err
+		return Submission{}, err
 	}
-	done := make(chan TaskOutcome, 1)
-	go s.runImage(identity, item, request, options, done)
-	return item, done, nil
+	done := s.subscribe(item)
+	go s.runImage(identity, item, request, options)
+	return Submission{Task: item, Done: done}, nil
 }
 
-func (s *TaskService) runImage(identity Identity, task repository.Task, request ImageRequest, options TaskOptions, done chan<- TaskOutcome) {
+// checkLimits enforces the per-key concurrency cap and daily quota (admin is never limited),
+// and the default active-task limit for async requests. Callers hold submitMu.
+func (s *TaskService) checkLimits(ctx context.Context, identity Identity, request ImageRequest, options TaskOptions) error {
+	if identity.MaxConcurrent > 0 || !options.Unlimited {
+		active, err := s.repo.CountActiveTasks(ctx, identity.ID)
+		if err != nil {
+			return err
+		}
+		if identity.MaxConcurrent > 0 && active >= int64(identity.MaxConcurrent) {
+			return &LimitError{Code: "concurrency_limit_exceeded", Message: fmt.Sprintf("This key allows %s at a time and %d in progress. Wait for one to finish.", countNoun(int64(identity.MaxConcurrent), "image job", "image jobs"), active)}
+		}
+		if identity.MaxConcurrent == 0 && !options.Unlimited && active >= maxActiveTasks {
+			return ErrTooManyTasks
+		}
+	}
+	if identity.DailyImageLimit > 0 {
+		used, err := s.ImagesUsed24h(ctx, identity.ID)
+		if err != nil {
+			return err
+		}
+		if used+int64(request.Count) > int64(identity.DailyImageLimit) {
+			return &LimitError{Code: "daily_image_limit_exceeded", Message: fmt.Sprintf("This key allows %s per 24 hours; %d used, %d requested.", countNoun(int64(identity.DailyImageLimit), "image", "images"), used, request.Count)}
+		}
+	}
+	return nil
+}
+
+func countNoun(count int64, one string, many string) string {
+	if count == 1 {
+		return "1 " + one
+	}
+	return strconv.FormatInt(count, 10) + " " + many
+}
+
+// subscribe returns a channel that receives the task's outcome once, whether it is still
+// running or already finished.
+func (s *TaskService) subscribe(task repository.Task) <-chan TaskOutcome {
+	ch := make(chan TaskOutcome, 1)
+	s.waitMu.Lock()
+	s.waiters[task.ID] = append(s.waiters[task.ID], ch)
+	s.waitMu.Unlock()
+	// The task may have finished before we subscribed (replays): answer from storage.
+	if stored, err := s.repo.Task(context.Background(), task.OwnerID, task.ID); err == nil && (stored.Status == "success" || stored.Status == "error") {
+		s.publish(storedOutcome(stored))
+	}
+	return ch
+}
+
+// publish delivers an outcome to everyone waiting on the task.
+func (s *TaskService) publish(outcome TaskOutcome) {
+	s.waitMu.Lock()
+	waiters := s.waiters[outcome.Task.ID]
+	delete(s.waiters, outcome.Task.ID)
+	s.waitMu.Unlock()
+	for _, ch := range waiters {
+		select {
+		case ch <- outcome:
+		default:
+		}
+	}
+}
+
+// storedOutcome rebuilds an outcome from a finished task in the database.
+func storedOutcome(task repository.Task) TaskOutcome {
+	if task.Status == "error" {
+		return TaskOutcome{Task: task, Err: errors.New(task.Error)}
+	}
+	results := make([]ImageResult, 0, len(task.Results))
+	for _, result := range task.Results {
+		results = append(results, ImageResult{URL: result.URL, Rel: result.Path, Local: result.Path != "", RevisedPrompt: result.RevisedPrompt})
+	}
+	return TaskOutcome{Task: task, Results: results}
+}
+
+// ImageBase64 loads a stored image as base64, for replayed responses that ask for b64_json.
+func (s *TaskService) ImageBase64(ctx context.Context, result ImageResult) (string, error) {
+	if result.B64 != "" {
+		return result.B64, nil
+	}
+	rel := result.Rel
+	if rel == "" {
+		if index := strings.Index(result.URL, "/images/"); index >= 0 {
+			rel = result.URL[index+len("/images/"):]
+		}
+	}
+	data, err := s.ai.images.Bytes(ctx, rel)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(data), nil
+}
+
+func (s *TaskService) runImage(identity Identity, task repository.Task, request ImageRequest, options TaskOptions) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	task.Status, task.Progress, task.StartedAt, task.UpdatedAt = "running", "", &now, now
@@ -181,7 +379,7 @@ func (s *TaskService) runImage(identity Identity, task repository.Task, request 
 	if stored, loadErr := s.repo.Task(ctx, task.OwnerID, task.ID); loadErr == nil {
 		task = stored
 	}
-	done <- TaskOutcome{Task: task, Results: results, Err: err}
+	s.publish(TaskOutcome{Task: task, Results: results, Err: err})
 	if task.CallbackURL != "" {
 		s.deliverWebhook(identity, task)
 	}
@@ -218,7 +416,11 @@ func (s *TaskService) TaskPayload(item repository.Task, localPaths bool) map[str
 		}
 		results = append(results, entry)
 	}
-	return map[string]any{"id": item.ID, "title": item.Title, "history_id": item.HistoryID, "turn_id": item.TurnID, "type": item.Type, "status": item.Status, "prompt": item.Prompt, "prompt_deleted": item.PromptDeleted, "results_deleted": item.ResultsDeleted, "model": item.Model, "size": item.Size, "quality": item.Quality, "output_count": item.OutputCount, "error": item.Error, "progress": item.Progress, "duration_ms": item.DurationMS, "input_tokens": item.InputTokens, "output_tokens": item.OutputTokens, "total_tokens": item.TotalTokens, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "started_at": item.StartedAt, "ended_at": item.EndedAt, "elapsed_seconds": item.ElapsedSeconds(), "callback_url": item.CallbackURL, "callback_status": item.CallbackStatus, "results": results}
+	idempotencyKey := ""
+	if item.IdempotencyKey != nil {
+		idempotencyKey = *item.IdempotencyKey
+	}
+	return map[string]any{"id": item.ID, "title": item.Title, "history_id": item.HistoryID, "turn_id": item.TurnID, "type": item.Type, "status": item.Status, "prompt": item.Prompt, "prompt_deleted": item.PromptDeleted, "results_deleted": item.ResultsDeleted, "model": item.Model, "size": item.Size, "quality": item.Quality, "output_count": item.OutputCount, "error": item.Error, "progress": item.Progress, "duration_ms": item.DurationMS, "input_tokens": item.InputTokens, "output_tokens": item.OutputTokens, "total_tokens": item.TotalTokens, "created_at": item.CreatedAt, "updated_at": item.UpdatedAt, "started_at": item.StartedAt, "ended_at": item.EndedAt, "elapsed_seconds": item.ElapsedSeconds(), "callback_url": item.CallbackURL, "callback_status": item.CallbackStatus, "idempotency_key": idempotencyKey, "results": results}
 }
 
 // WebhookSignature signs "timestamp.body" with HMAC-SHA256 keyed by the caller's API key.
@@ -230,8 +432,13 @@ func WebhookSignature(secret string, timestamp string, body []byte) string {
 }
 
 // deliverWebhook POSTs the finished task to its callback URL, retrying non-2xx responses
-// and network errors, and records the outcome in callback_status.
+// and network errors, and records the outcome in callback_status. The allowlist is checked
+// again here because it may have changed since the task was submitted.
 func (s *TaskService) deliverWebhook(identity Identity, task repository.Task) {
+	if err := CallbackAllowed(s.config.WebhookAllowedHosts, task.CallbackURL); err != nil {
+		s.repo.UpdateTaskCallback(context.Background(), task.ID, "blocked: host not in allowed webhook hosts")
+		return
+	}
 	event := "image.task.succeeded"
 	if task.Status != "success" {
 		event = "image.task.failed"

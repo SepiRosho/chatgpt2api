@@ -1433,7 +1433,7 @@ Alpine.data("keys", () => ({
   query: "",
   page: 1,
   size: 20,
-  form: { open: false, id: "", name: "", key: "", plan: "free", route: "web", local_paths: false, error: "", saving: false },
+  form: { open: false, id: "", name: "", key: "", plan: "free", route: "web", local_paths: false, daily_image_limit: 0, max_concurrent: 0, error: "", saving: false },
 
   async init() {
     await this.load();
@@ -1458,13 +1458,13 @@ Alpine.data("keys", () => ({
   },
 
   openForm(item) {
-    this.form = { open: true, id: item?.id ?? "", name: item?.name ?? "", key: item?.key ?? "", plan: item?.plan ?? ["free"], route: item?.route ?? ["web"], local_paths: item?.local_paths ?? false, error: "", saving: false };
+    this.form = { open: true, id: item?.id ?? "", name: item?.name ?? "", key: item?.key ?? "", plan: item?.plan ?? ["free"], route: item?.route ?? ["web"], local_paths: item?.local_paths ?? false, daily_image_limit: item?.daily_image_limit ?? 0, max_concurrent: item?.max_concurrent ?? 0, error: "", saving: false };
   },
 
   async save() {
     this.form.saving = true;
     try {
-      const body = { name: this.form.name, key: this.form.key, plan: this.form.plan, route: this.form.route, local_paths: this.form.local_paths };
+      const body = { name: this.form.name, key: this.form.key, plan: this.form.plan, route: this.form.route, local_paths: this.form.local_paths, daily_image_limit: Math.max(0, Math.floor(Number(this.form.daily_image_limit) || 0)), max_concurrent: Math.max(0, Math.floor(Number(this.form.max_concurrent) || 0)) };
       this.items = (await api(this.form.id ? `/api/auth/users/${this.form.id}` : "/api/auth/users", { method: "POST", body })).items;
       this.form.open = false;
     } catch (error) {
@@ -1728,6 +1728,7 @@ const SETTING_TABS = [
   { key: "account", label: "账号维护", fields: ["refresh_account_interval_minute", "auto_remove_invalid_accounts"] },
   { key: "image", label: "图片生成", fields: ["base_url", "image_retention_days", "image_poll_timeout_secs", "image_account_concurrency", "image_account_retries", "remove_conversation_after_result"] },
   { key: "storage", label: "图片存储", fields: ["image_storage"] },
+  { key: "api", label: "接口与回调", fields: ["webhook_allowed_hosts"] },
   { key: "proxy", label: "网络代理", fields: ["proxy"] },
   { key: "clearance", label: "FlareSolverr", fields: ["proxy_runtime"] },
 ];
@@ -1781,6 +1782,14 @@ Alpine.data("settings", () => ({
     } finally {
       this.busy = "";
     }
+  },
+
+  /** 回调白名单在配置里是数组，文本框里每行一项；空行在服务端忽略。 */
+  get webhookHosts() {
+    return (this.config.webhook_allowed_hosts ?? []).join("\n");
+  },
+  setWebhookHosts(value) {
+    this.config.webhook_allowed_hosts = value.split("\n");
   },
 
   isDirty(tab) {
@@ -1875,8 +1884,8 @@ const docs = [
   },
   {
     title: "图片生成", method: "POST", path: "/v1/images/generations",
-    input: [["prompt", "string", "图片生成提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["response_format", "string", "可选，默认 b64_json。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"]],
-    output: [["data", "array", "图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"]],
+    input: [["prompt", "string", "图片生成提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["response_format", "string", "可选，默认 b64_json。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"], ["Idempotency-Key", "header", "可选，重试时带上相同的值：24 小时内返回原任务而不重复生成；同一个值用于不同请求返回 409。"]],
+    output: [["data", "array", "图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"], ["429", "error", "超出密钥限额：code 为 daily_image_limit_exceeded、concurrency_limit_exceeded 或 too_many_active_tasks。"]],
     example: (base, key) => `curl ${base}/v1/images/generations \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer ${key}" \\
@@ -1884,8 +1893,8 @@ const docs = [
   },
   {
     title: "图片编辑", method: "POST", path: "/v1/images/edits",
-    input: [["image", "file | file[] | URL", "参考图，支持 multipart 上传，也支持 JSON 图片链接。"], ["prompt", "string", "编辑提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"]],
-    output: [["data", "array", "编辑后的图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"]],
+    input: [["image", "file | file[] | URL", "参考图，支持 multipart 上传，也支持 JSON 图片链接。"], ["prompt", "string", "编辑提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"], ["Idempotency-Key", "header", "可选，重试时带上相同的值：24 小时内返回原任务而不重复生成；同一个值用于不同请求返回 409。"]],
+    output: [["data", "array", "编辑后的图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"], ["429", "error", "超出密钥限额：code 为 daily_image_limit_exceeded、concurrency_limit_exceeded 或 too_many_active_tasks。"]],
     example: (base, key) => `curl ${base}/v1/images/edits \\
   -H "Authorization: Bearer ${key}" \\
   -F "model=gpt-image-2.6" \\
@@ -1920,7 +1929,7 @@ const docs = [
   },
   {
     title: "任务回调（Webhook）", method: "POST", path: "{callback_url}",
-    input: [["X-ChatGPT2API-Event", "header", "image.task.succeeded 或 image.task.failed。"], ["X-ChatGPT2API-Task-Id", "header", "任务 ID。"], ["X-ChatGPT2API-Timestamp", "header", "Unix 秒级时间戳。"], ["X-ChatGPT2API-Signature", "header", "sha256=HMAC-SHA256(调用时使用的密钥, 时间戳 + \".\" + 请求体)，十六进制。"], ["event", "string", "同 X-ChatGPT2API-Event。"], ["task", "object", "与 GET /api/tasks 返回的任务对象相同。"]],
+    input: [["X-ChatGPT2API-Event", "header", "image.task.succeeded 或 image.task.failed。"], ["X-ChatGPT2API-Task-Id", "header", "任务 ID。"], ["X-ChatGPT2API-Timestamp", "header", "Unix 秒级时间戳。"], ["X-ChatGPT2API-Signature", "header", "sha256=HMAC-SHA256(调用时使用的密钥, 时间戳 + \".\" + 请求体)，十六进制。"], ["event", "string", "同 X-ChatGPT2API-Event。"], ["task", "object", "与 GET /api/tasks 返回的任务对象相同。"], ["允许的主机", "setting", "可在「设置 → 接口与回调」中限制 callback_url 的主机，不在列表中的地址返回 400；回调不跟随重定向。"]],
     output: [["2xx", "status", "表示已接收；其他状态码或超时（15 秒）会在 5 秒、30 秒、2 分钟后重试。"]],
     example: (base, key) => `curl ${base}/v1/images/generations \\
   -H "Content-Type: application/json" \\

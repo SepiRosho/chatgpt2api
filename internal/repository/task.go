@@ -38,6 +38,8 @@ type Task struct {
 	EndedAt        *time.Time
 	CallbackURL    string       `gorm:"type:text;not null;default:''"`
 	CallbackStatus string       `gorm:"type:text;not null;default:''"`
+	// IdempotencyKey is the caller's Idempotency-Key header; NULL when none was sent.
+	IdempotencyKey *string `gorm:"size:255;index"`
 	Results        []TaskResult `gorm:"foreignKey:TaskID;constraint:OnDelete:CASCADE"`
 }
 
@@ -100,6 +102,29 @@ func (r *Repository) SaveTask(ctx context.Context, item Task) (Task, error) {
 		return Task{}, err
 	}
 	return item, nil
+}
+
+// TaskByIdempotencyKey finds the caller's task submitted with this Idempotency-Key.
+func (r *Repository) TaskByIdempotencyKey(ctx context.Context, ownerID string, key string) (Task, error) {
+	var item Task
+	err := r.db.WithContext(ctx).Preload("Results", func(db *gorm.DB) *gorm.DB { return db.Order("position") }).Where("owner_id = ? AND idempotency_key = ?", ownerID, key).Order("id DESC").First(&item).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Task{}, ErrNotFound
+	}
+	return item, err
+}
+
+// ReleaseIdempotencyKey detaches an expired Idempotency-Key from its task so the key can be reused.
+func (r *Repository) ReleaseIdempotencyKey(ctx context.Context, id int64) error {
+	return r.db.WithContext(ctx).Model(&Task{}).Where("id = ?", id).UpdateColumn("idempotency_key", nil).Error
+}
+
+// ImagesRequestedSince counts images requested by the owner since the given time,
+// excluding failed tasks (failures don't use up a daily quota).
+func (r *Repository) ImagesRequestedSince(ctx context.Context, ownerID string, since time.Time) (int64, error) {
+	var total int64
+	err := r.db.WithContext(ctx).Model(&Task{}).Select("COALESCE(SUM(output_count), 0)").Where("owner_id = ? AND created_at >= ? AND status IN ?", ownerID, since, []string{"queued", "running", "success"}).Scan(&total).Error
+	return total, err
 }
 
 // UpdateTaskCallback records the outcome of the webhook delivery for a task.

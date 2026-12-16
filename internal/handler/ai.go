@@ -492,22 +492,19 @@ func (h *AIHandler) images(c *gin.Context) {
 		kind, summary = "image_edit", "图生图"
 	}
 	caller := identity(c)
-	options := service.TaskOptions{Endpoint: c.Request.URL.Path, Summary: summary, CallbackURL: request.CallbackURL, Unlimited: !request.Async}
-	task, done, err := h.tasks.SubmitImage(c.Request.Context(), caller, request, request.HistoryID, request.TurnID, kind, options)
-	if errors.Is(err, service.ErrTooManyTasks) {
-		writeError(c, http.StatusTooManyRequests, err)
-		return
-	}
-	if errors.Is(err, service.ErrInvalidCallbackURL) {
-		writeError(c, http.StatusBadRequest, err)
-		return
-	}
+	options := service.TaskOptions{Endpoint: c.Request.URL.Path, Summary: summary, CallbackURL: request.CallbackURL, IdempotencyKey: idempotencyKey(c), Unlimited: !request.Async}
+	submission, err := h.tasks.SubmitImage(c.Request.Context(), caller, request, request.HistoryID, request.TurnID, kind, options)
 	if err != nil {
-		writeError(c, http.StatusInternalServerError, err)
+		status, body := submitErrorPayload(err)
+		c.JSON(status, gin.H{"error": body})
 		return
 	}
+	task, done := submission.Task, submission.Done
 	taskID := strconv.FormatInt(task.ID, 10)
 	c.Header("X-Task-Id", taskID)
+	if submission.Replayed {
+		c.Header("Idempotent-Replayed", "true")
+	}
 	if request.Async {
 		payload := h.tasks.TaskPayload(task, caller.LocalPaths)
 		payload["object"], payload["task_id"], payload["poll_url"] = "image.task", task.ID, "/api/tasks?ids="+taskID
@@ -525,7 +522,7 @@ func (h *AIHandler) images(c *gin.Context) {
 			writeImageError(c, outcome.Err)
 			return
 		}
-		c.JSON(http.StatusOK, h.imagesResponse(request, caller, outcome))
+		c.JSON(http.StatusOK, h.imagesResponse(c.Request.Context(), request, caller, outcome))
 	case <-c.Request.Context().Done():
 		// The client left; the task keeps running and can be fetched from /api/tasks.
 	}
@@ -544,7 +541,7 @@ func (h *AIHandler) streamImages(c *gin.Context, request service.ImageRequest, c
 				_, body := imageErrorPayload(outcome.Err)
 				writeSSE(c, body)
 			} else {
-				response := h.imagesResponse(request, caller, outcome)
+				response := h.imagesResponse(c.Request.Context(), request, caller, outcome)
 				response["object"], response["model"] = "image.generation.result", request.Model
 				writeSSE(c, response)
 			}
@@ -560,14 +557,17 @@ func (h *AIHandler) streamImages(c *gin.Context, request service.ImageRequest, c
 	}
 }
 
-func (h *AIHandler) imagesResponse(request service.ImageRequest, caller service.Identity, outcome service.TaskOutcome) gin.H {
+func (h *AIHandler) imagesResponse(ctx context.Context, request service.ImageRequest, caller service.Identity, outcome service.TaskOutcome) gin.H {
 	data := make([]gin.H, 0, len(outcome.Results))
 	for _, result := range outcome.Results {
 		item := gin.H{"revised_prompt": result.RevisedPrompt}
 		if request.ResponseFormat == "url" {
 			item["url"] = result.URL
+		} else if encoded, err := h.tasks.ImageBase64(ctx, result); err == nil {
+			// Live results already carry base64; replays read the stored file.
+			item["b64_json"] = encoded
 		} else {
-			item["b64_json"] = result.B64
+			item["url"] = result.URL
 		}
 		if caller.LocalPaths && result.Local {
 			item["local_path"] = h.tasks.LocalPath(result.Rel)
@@ -748,6 +748,32 @@ func validateImageRequest(c *gin.Context, result service.ImageRequest) (service.
 		return result, errors.New("image file or image_url is required")
 	}
 	return result, nil
+}
+
+// idempotencyKey reads the Idempotency-Key header (trimmed, at most 255 characters).
+func idempotencyKey(c *gin.Context) string {
+	key := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	if len(key) > 255 {
+		key = key[:255]
+	}
+	return key
+}
+
+// submitErrorPayload maps a task submission error to an HTTP status and an OpenAI-style error.
+func submitErrorPayload(err error) (int, gin.H) {
+	var limitErr *service.LimitError
+	switch {
+	case errors.As(err, &limitErr):
+		return http.StatusTooManyRequests, gin.H{"message": limitErr.Message, "type": "rate_limit_error", "code": limitErr.Code}
+	case errors.Is(err, service.ErrTooManyTasks):
+		return http.StatusTooManyRequests, gin.H{"message": err.Error(), "type": "rate_limit_error", "code": "too_many_active_tasks"}
+	case errors.Is(err, service.ErrIdempotencyMismatch):
+		return http.StatusConflict, gin.H{"message": err.Error(), "type": "invalid_request_error", "code": "idempotency_key_reused"}
+	case errors.Is(err, service.ErrInvalidCallbackURL), errors.Is(err, service.ErrCallbackNotAllowed):
+		return http.StatusBadRequest, gin.H{"message": err.Error(), "type": "invalid_request_error", "code": "invalid_callback_url", "param": "callback_url"}
+	default:
+		return http.StatusInternalServerError, gin.H{"message": err.Error(), "type": "server_error", "code": "task_submit_failed"}
+	}
 }
 
 // flagValue reads a boolean from JSON (true) or form/query text ("true", "1", "yes").

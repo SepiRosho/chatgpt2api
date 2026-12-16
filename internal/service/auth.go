@@ -23,6 +23,10 @@ type Identity struct {
 	Routes []string
 	// LocalPaths adds the absolute file path of generated images to API responses.
 	LocalPaths bool
+	// DailyImageLimit caps images in a rolling 24 hours (0 = unlimited).
+	DailyImageLimit int
+	// MaxConcurrent caps queued+running image tasks (0 = default).
+	MaxConcurrent int
 	// Secret is the key the caller authenticated with; it signs webhook deliveries. Never serialize it.
 	Secret string
 }
@@ -86,14 +90,40 @@ func (s *AuthService) Authenticate(ctx context.Context, authorization string, to
 			return Identity{}, err
 		}
 	}
-	return Identity{ID: item.ID, Name: item.Name, Role: item.Role, Plans: strings.Split(item.Plan, ","), Routes: strings.Split(item.Route, ","), LocalPaths: item.LocalPaths, Secret: key}, nil
+	return Identity{ID: item.ID, Name: item.Name, Role: item.Role, Plans: strings.Split(item.Plan, ","), Routes: strings.Split(item.Route, ","), LocalPaths: item.LocalPaths, DailyImageLimit: item.DailyImageLimit, MaxConcurrent: item.MaxConcurrent, Secret: key}, nil
+}
+
+// KeySettings are optional per-key options; nil fields are left unchanged on update.
+type KeySettings struct {
+	LocalPaths      *bool
+	DailyImageLimit *int
+	MaxConcurrent   *int
+}
+
+func (k KeySettings) apply(item *repository.APIKey) error {
+	if k.LocalPaths != nil {
+		item.LocalPaths = *k.LocalPaths
+	}
+	if k.DailyImageLimit != nil {
+		if *k.DailyImageLimit < 0 {
+			return errors.New("daily_image_limit must be 0 (unlimited) or more")
+		}
+		item.DailyImageLimit = *k.DailyImageLimit
+	}
+	if k.MaxConcurrent != nil {
+		if *k.MaxConcurrent < 0 {
+			return errors.New("max_concurrent must be 0 (default) or more")
+		}
+		item.MaxConcurrent = *k.MaxConcurrent
+	}
+	return nil
 }
 
 func (s *AuthService) List(ctx context.Context) ([]repository.APIKey, error) {
 	return s.repo.APIKeys(ctx, "user")
 }
 
-func (s *AuthService) Create(ctx context.Context, name string, key string, plan []string, route []string, localPaths bool) (repository.APIKey, error) {
+func (s *AuthService) Create(ctx context.Context, name string, key string, plan []string, route []string, settings KeySettings) (repository.APIKey, error) {
 	if key == "" {
 		return repository.APIKey{}, errors.New("请输入新的专用密钥")
 	}
@@ -111,11 +141,14 @@ func (s *AuthService) Create(ctx context.Context, name string, key string, plan 
 	if err != nil {
 		return repository.APIKey{}, err
 	}
-	item := repository.APIKey{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), Name: name, Role: "user", Key: key, Plan: strings.Join(plan, ","), Route: strings.Join(route, ","), Enabled: true, LocalPaths: localPaths, CreatedAt: time.Now().UTC()}
+	item := repository.APIKey{ID: strings.ReplaceAll(uuid.NewString(), "-", ""), Name: name, Role: "user", Key: key, Plan: strings.Join(plan, ","), Route: strings.Join(route, ","), Enabled: true, CreatedAt: time.Now().UTC()}
+	if err := settings.apply(&item); err != nil {
+		return repository.APIKey{}, err
+	}
 	return item, s.repo.SaveAPIKey(ctx, item)
 }
 
-func (s *AuthService) Update(ctx context.Context, id string, name *string, enabled *bool, key *string, plan []string, route []string, localPaths *bool) (repository.APIKey, error) {
+func (s *AuthService) Update(ctx context.Context, id string, name *string, enabled *bool, key *string, plan []string, route []string, settings KeySettings) (repository.APIKey, error) {
 	item, err := s.repo.APIKeyByID(ctx, id)
 	if err != nil {
 		return repository.APIKey{}, err
@@ -151,8 +184,8 @@ func (s *AuthService) Update(ctx context.Context, id string, name *string, enabl
 	if len(route) > 0 {
 		item.Route = strings.Join(route, ",")
 	}
-	if localPaths != nil {
-		item.LocalPaths = *localPaths
+	if err := settings.apply(&item); err != nil {
+		return repository.APIKey{}, err
 	}
 	err = s.repo.SaveAPIKey(ctx, item)
 	s.clearKeys()

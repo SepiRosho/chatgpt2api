@@ -40,6 +40,7 @@ func main() {
 	authService := service.NewAuthService(repo, cfg.APIKey)
 	taskService := service.NewTaskService(repo, aiService, cfg)
 	authHandler := handler.NewAuthHandler(authService, cfg.Version)
+	authHandler.Usage = taskService.ImagesUsed24h
 	systemHandler := handler.NewSystemHandler(cfg, proxyService)
 	engine := gin.New()
 	engine.Use(gin.Recovery(), handler.CORS, handler.LimitBody(cfg))

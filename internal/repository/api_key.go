@@ -17,6 +17,10 @@ type APIKey struct {
 	Route      string    `gorm:"type:varchar(32);not null;default:web"`
 	Enabled    bool      `gorm:"not null"`
 	LocalPaths bool      `gorm:"not null;default:false"` // add local_path (absolute file path) to image results
+	// DailyImageLimit caps images requested in a rolling 24 hours; 0 means unlimited.
+	DailyImageLimit int `gorm:"not null;default:0"`
+	// MaxConcurrent caps queued+running image tasks; 0 keeps the default (10 for async requests).
+	MaxConcurrent int `gorm:"not null;default:0"`
 	CreatedAt  time.Time `gorm:"not null"`
 	LastUsedAt *time.Time
 }

@@ -1,18 +1,21 @@
 package handler
 
 import (
-	"time"
+	"context"
 	"errors"
-	"strings"
 	"github.com/basketikun/chatgpt2api/internal/repository"
 	"github.com/basketikun/chatgpt2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"net/http"
+	"strings"
+	"time"
 )
 
 type AuthHandler struct {
 	service *service.AuthService
 	version string
+	// Usage returns images requested by a key in the last 24 hours; set by main.
+	Usage func(ctx context.Context, ownerID string) (int64, error)
 }
 
 func NewAuthHandler(service *service.AuthService, version string) *AuthHandler {
@@ -39,7 +42,7 @@ func (h *AuthHandler) login(c *gin.Context) {
 
 func (h *AuthHandler) list(c *gin.Context) {
 	items, err := h.service.List(c.Request.Context())
-	writeResult(c, gin.H{"items": toAPIKeyResponses(items)}, err)
+	writeResult(c, gin.H{"items": h.keyResponses(c.Request.Context(), items)}, err)
 }
 
 func (h *AuthHandler) create(c *gin.Context) {
@@ -48,22 +51,22 @@ func (h *AuthHandler) create(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, errors.New("请输入新的专用密钥"))
 		return
 	}
-	item, err := h.service.Create(c.Request.Context(), body.Name, body.Key, body.Plan, body.Route, body.LocalPaths)
+	item, err := h.service.Create(c.Request.Context(), body.Name, body.Key, body.Plan, body.Route, service.KeySettings{LocalPaths: &body.LocalPaths, DailyImageLimit: &body.DailyImageLimit, MaxConcurrent: &body.MaxConcurrent})
 	if err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
 	items, err := h.service.List(c.Request.Context())
-	writeResult(c, gin.H{"item": toAPIKeyResponse(item), "items": toAPIKeyResponses(items)}, err)
+	writeResult(c, gin.H{"item": toAPIKeyResponse(item), "items": h.keyResponses(c.Request.Context(), items)}, err)
 }
 
 func (h *AuthHandler) update(c *gin.Context) {
 	var body UpdateAPIKeyRequest
-	if err := c.ShouldBindJSON(&body); err != nil || body.Name == nil && body.Enabled == nil && body.Key == nil && len(body.Plan) == 0 && len(body.Route) == 0 && body.LocalPaths == nil {
+	if err := c.ShouldBindJSON(&body); err != nil || body.Name == nil && body.Enabled == nil && body.Key == nil && len(body.Plan) == 0 && len(body.Route) == 0 && body.LocalPaths == nil && body.DailyImageLimit == nil && body.MaxConcurrent == nil {
 		writeError(c, http.StatusBadRequest, errors.New("还没有检测到改动，请修改后再保存"))
 		return
 	}
-	item, err := h.service.Update(c.Request.Context(), c.Param("keyID"), body.Name, body.Enabled, body.Key, body.Plan, body.Route, body.LocalPaths)
+	item, err := h.service.Update(c.Request.Context(), c.Param("keyID"), body.Name, body.Enabled, body.Key, body.Plan, body.Route, service.KeySettings{LocalPaths: body.LocalPaths, DailyImageLimit: body.DailyImageLimit, MaxConcurrent: body.MaxConcurrent})
 	if errors.Is(err, repository.ErrNotFound) {
 		writeError(c, http.StatusNotFound, errors.New("这条用户密钥不存在，可能已经被删除"))
 		return
@@ -73,7 +76,7 @@ func (h *AuthHandler) update(c *gin.Context) {
 		return
 	}
 	items, err := h.service.List(c.Request.Context())
-	writeResult(c, gin.H{"item": toAPIKeyResponse(item), "items": toAPIKeyResponses(items)}, err)
+	writeResult(c, gin.H{"item": toAPIKeyResponse(item), "items": h.keyResponses(c.Request.Context(), items)}, err)
 }
 
 func (h *AuthHandler) delete(c *gin.Context) {
@@ -86,11 +89,22 @@ func (h *AuthHandler) delete(c *gin.Context) {
 	if err == nil {
 		err = listErr
 	}
-	writeResult(c, gin.H{"items": toAPIKeyResponses(items)}, err)
+	writeResult(c, gin.H{"items": h.keyResponses(c.Request.Context(), items)}, err)
 }
 
 func toAPIKeyResponse(item repository.APIKey) APIKeyResponse {
-	return APIKeyResponse{ID: item.ID, Name: item.Name, Role: item.Role, Key: item.Key, Plan: strings.Split(item.Plan, ","), Route: strings.Split(item.Route, ","), Enabled: item.Enabled, LocalPaths: item.LocalPaths, CreatedAt: item.CreatedAt, LastUsedAt: item.LastUsedAt}
+	return APIKeyResponse{ID: item.ID, Name: item.Name, Role: item.Role, Key: item.Key, Plan: strings.Split(item.Plan, ","), Route: strings.Split(item.Route, ","), Enabled: item.Enabled, LocalPaths: item.LocalPaths, DailyImageLimit: item.DailyImageLimit, MaxConcurrent: item.MaxConcurrent, CreatedAt: item.CreatedAt, LastUsedAt: item.LastUsedAt}
+}
+
+// keyResponses adds each key's 24-hour image usage to the list.
+func (h *AuthHandler) keyResponses(ctx context.Context, items []repository.APIKey) []APIKeyResponse {
+	result := toAPIKeyResponses(items)
+	if h.Usage != nil {
+		for index := range result {
+			result[index].Images24h, _ = h.Usage(ctx, result[index].ID)
+		}
+	}
+	return result
 }
 
 func toAPIKeyResponses(items []repository.APIKey) []APIKeyResponse {
@@ -102,30 +116,39 @@ func toAPIKeyResponses(items []repository.APIKey) []APIKeyResponse {
 }
 
 type APIKeyResponse struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Role       string     `json:"role"`
-	Key        string     `json:"key"`
-	Plan       []string   `json:"plan"`
-	Route      []string   `json:"route"`
-	Enabled    bool       `json:"enabled"`
-	LocalPaths bool       `json:"local_paths"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Role       string   `json:"role"`
+	Key        string   `json:"key"`
+	Plan       []string `json:"plan"`
+	Route      []string `json:"route"`
+	Enabled    bool     `json:"enabled"`
+	LocalPaths bool     `json:"local_paths"`
+	// DailyImageLimit and MaxConcurrent: 0 means unlimited / default.
+	DailyImageLimit int `json:"daily_image_limit"`
+	MaxConcurrent   int `json:"max_concurrent"`
+	// Images24h is how many images the key requested in the last 24 hours (failures excluded).
+	Images24h  int64      `json:"images_24h"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
 }
 type CreateAPIKeyRequest struct {
-	Name  string `json:"name"`
-	Key   string `json:"key" binding:"required"`
+	Name  string   `json:"name"`
+	Key   string   `json:"key" binding:"required"`
 	Plan  []string `json:"plan" binding:"required,min=1,dive,oneof=free plus team pro"`
 	Route []string `json:"route" binding:"required,min=1,dive,oneof=web codex"`
 	// LocalPaths adds the absolute file path of generated images to API responses.
-	LocalPaths bool `json:"local_paths"`
+	LocalPaths      bool `json:"local_paths"`
+	DailyImageLimit int  `json:"daily_image_limit" binding:"min=0"`
+	MaxConcurrent   int  `json:"max_concurrent" binding:"min=0"`
 }
 type UpdateAPIKeyRequest struct {
-	Name    *string `json:"name"`
-	Enabled *bool   `json:"enabled"`
-	Key     *string `json:"key"`
-	Plan    []string `json:"plan" binding:"omitempty,dive,oneof=free plus team pro"`
-	Route   []string `json:"route" binding:"omitempty,dive,oneof=web codex"`
-	LocalPaths *bool `json:"local_paths"`
+	Name            *string  `json:"name"`
+	Enabled         *bool    `json:"enabled"`
+	Key             *string  `json:"key"`
+	Plan            []string `json:"plan" binding:"omitempty,dive,oneof=free plus team pro"`
+	Route           []string `json:"route" binding:"omitempty,dive,oneof=web codex"`
+	LocalPaths      *bool    `json:"local_paths"`
+	DailyImageLimit *int     `json:"daily_image_limit" binding:"omitempty,min=0"`
+	MaxConcurrent   *int     `json:"max_concurrent" binding:"omitempty,min=0"`
 }

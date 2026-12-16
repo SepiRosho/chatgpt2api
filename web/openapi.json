@@ -279,7 +279,14 @@
             "$ref": "#/components/responses/Images"
           },
           "400": {
-            "$ref": "#/components/responses/Error"
+            "description": "Invalid request, including a `callback_url` that is not http(s) or whose host is not in the server's allowed webhook hosts (`error.code`: `invalid_callback_url`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -289,9 +296,15 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyTasks"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "async",
             "in": "query",
@@ -317,7 +330,7 @@
             "{$request.body#/callback_url}": {
               "post": {
                 "summary": "Task finished",
-                "description": "Sent once the task succeeds or fails. Verify `X-ChatGPT2API-Signature` = `sha256=` + hex(HMAC-SHA256(key, timestamp + \".\" + raw body)), where key is the API key used for the original request and timestamp is `X-ChatGPT2API-Timestamp`. Respond 2xx within 15 s; otherwise it is retried after 5 s, 30 s and 2 min. The outcome is stored in the task's `callback_status`.",
+                "description": "Sent once the task succeeds or fails. Verify `X-ChatGPT2API-Signature` = `sha256=` + hex(HMAC-SHA256(key, timestamp + \".\" + raw body)), where key is the API key used for the original request and timestamp is `X-ChatGPT2API-Timestamp`. Respond 2xx within 15 s; otherwise it is retried after 5 s, 30 s and 2 min. The outcome is stored in the task's `callback_status`. The server can restrict callback hosts (Settings → API & webhooks) and never follows redirects.",
                 "parameters": [
                   {
                     "name": "X-ChatGPT2API-Event",
@@ -424,7 +437,14 @@
             "$ref": "#/components/responses/Images"
           },
           "400": {
-            "$ref": "#/components/responses/Error"
+            "description": "Invalid request, including a `callback_url` that is not http(s) or whose host is not in the server's allowed webhook hosts (`error.code`: `invalid_callback_url`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -434,9 +454,15 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyTasks"
+          },
+          "409": {
+            "$ref": "#/components/responses/IdempotencyConflict"
           }
         },
         "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
           {
             "name": "async",
             "in": "query",
@@ -462,7 +488,7 @@
             "{$request.body#/callback_url}": {
               "post": {
                 "summary": "Task finished",
-                "description": "Sent once the task succeeds or fails. Verify `X-ChatGPT2API-Signature` = `sha256=` + hex(HMAC-SHA256(key, timestamp + \".\" + raw body)), where key is the API key used for the original request and timestamp is `X-ChatGPT2API-Timestamp`. Respond 2xx within 15 s; otherwise it is retried after 5 s, 30 s and 2 min. The outcome is stored in the task's `callback_status`.",
+                "description": "Sent once the task succeeds or fails. Verify `X-ChatGPT2API-Signature` = `sha256=` + hex(HMAC-SHA256(key, timestamp + \".\" + raw body)), where key is the API key used for the original request and timestamp is `X-ChatGPT2API-Timestamp`. Respond 2xx within 15 s; otherwise it is retried after 5 s, 30 s and 2 min. The outcome is stored in the task's `callback_status`. The server can restrict callback hosts (Settings → API & webhooks) and never follows redirects.",
                 "parameters": [
                   {
                     "name": "X-ChatGPT2API-Event",
@@ -792,6 +818,9 @@
         "headers": {
           "X-Task-Id": {
             "$ref": "#/components/headers/X-Task-Id"
+          },
+          "Idempotent-Replayed": {
+            "$ref": "#/components/headers/Idempotent-Replayed"
           }
         }
       },
@@ -806,6 +835,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          "Idempotent-Replayed": {
+            "$ref": "#/components/headers/Idempotent-Replayed"
           }
         },
         "content": {
@@ -817,7 +849,17 @@
         }
       },
       "TooManyTasks": {
-        "description": "`async: true` only: the key already has 10 queued or running tasks.",
+        "description": "A limit was reached. `error.code` is one of: `daily_image_limit_exceeded` (the key's daily image limit, rolling 24 h, failed jobs not counted), `concurrency_limit_exceeded` (the key's max concurrent jobs, also counts synchronous calls) or `too_many_active_tasks` (default limit of 10 queued/running async jobs for keys without their own limit).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "IdempotencyConflict": {
+        "description": "The Idempotency-Key was already used for a different request in the last 24 hours (`error.code`: `idempotency_key_reused`).",
         "content": {
           "application/json": {
             "schema": {
@@ -1433,7 +1475,7 @@
           },
           "callback_status": {
             "type": "string",
-            "description": "Empty until delivery is attempted, then `delivered` or `failed: <reason>`."
+            "description": "Empty until delivery is attempted, then `delivered`, `failed: <reason>` or `blocked: host not in allowed webhook hosts`."
           },
           "history_id": {
             "type": "integer"
@@ -1454,6 +1496,10 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "Idempotency-Key the task was submitted with, if any."
           }
         }
       },
@@ -1501,6 +1547,25 @@
         "description": "ID of the background task running this request.",
         "schema": {
           "type": "integer"
+        }
+      },
+      "Idempotent-Replayed": {
+        "description": "`true` when the Idempotency-Key matched an earlier task.",
+        "schema": {
+          "type": "string",
+          "const": "true"
+        }
+      }
+    },
+    "parameters": {
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Send the same value when retrying a request. Within 24 hours the original task is returned (header `Idempotent-Replayed: true`) instead of generating again; sync calls wait for it and stream/async calls get it as usual. Reusing a value for a different prompt returns 409. Scoped to the API key.",
+        "schema": {
+          "type": "string",
+          "maxLength": 255
         }
       }
     }

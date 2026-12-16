@@ -1034,7 +1034,7 @@
         <div class="table-wrap">
           <table class="table table-sm">
             <thead>
-              <tr><th>名称</th><th>密钥</th><th>订阅等级</th><th>线路</th><th>本地路径</th><th>启用</th><th>创建时间</th><th>最近使用</th><th class="col-actions">操作</th></tr>
+              <tr><th>名称</th><th>密钥</th><th>订阅等级</th><th>线路</th><th>本地路径</th><th><span class="row row-xs">用量与限额<span class="tooltip tooltip-bottom field-help" data-tip="近 24 小时的图片数 / 每日上限；下方为同时进行的任务上限。"><ui-icon name="info" class="icon-sm"></ui-icon></span></span></th><th>启用</th><th>创建时间</th><th>最近使用</th><th class="col-actions">操作</th></tr>
             </thead>
             <tbody>
               <template x-for="item in paged" :key="item.id">
@@ -1044,6 +1044,10 @@
                   <td x-text="item.plan.map((value) => ({ free: 'Free', plus: 'Plus', team: 'Team', pro: 'Pro' })[value]).join('、')"></td>
                   <td x-text="item.route.map((value) => ({ web: 'Web', codex: 'Codex' })[value]).join('、')"></td>
                   <td><span class="badge badge-sm badge-soft badge-info" x-show="item.local_paths">开启</span><span class="text-subtle" x-show="!item.local_paths">—</span></td>
+                  <td class="nowrap">
+                    <div class="num" :class="{ 'text-danger': item.daily_image_limit && item.images_24h >= item.daily_image_limit }" x-text="item.images_24h + ' / ' + (item.daily_image_limit || '不限')"></div>
+                    <div class="text-xs text-muted" x-text="item.max_concurrent ? '并发 ' + item.max_concurrent : '并发默认'"></div>
+                  </td>
                   <td><input type="checkbox" class="toggle toggle-sm" :checked="item.enabled" :aria-label="item.enabled ? '禁用' : '启用'" @change="toggle(item, $event.target.checked)"></td>
                   <td class="num text-muted nowrap" x-text="$time(item.created_at)"></td>
                   <td class="num text-muted nowrap" x-text="$time(item.last_used_at)"></td>
@@ -1080,6 +1084,16 @@
           <div class="field">
             <span class="field-label">线路</span>
             <ui-select class="block" multiple aria-label="线路" x-model="form.route"><option value="web">Web</option><option value="codex">Codex</option></ui-select>
+          </div>
+          <div class="grid grid-2">
+            <div class="field">
+              <label class="field-label" for="key-daily">每日图片上限<span class="tooltip tooltip-right field-help" data-tip="滚动 24 小时内可生成的图片数，失败的任务不计入。0 表示不限。"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
+              <input id="key-daily" type="number" min="0" step="1" class="input input-sm num" x-model.number="form.daily_image_limit" placeholder="0">
+            </div>
+            <div class="field">
+              <label class="field-label" for="key-concurrent">最大并发<span class="tooltip tooltip-left field-help" data-tip="同时排队或生成中的图片任务上限，同步请求同样计入。0 表示默认（仅异步请求限 10 个）。"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
+              <input id="key-concurrent" type="number" min="0" step="1" class="input input-sm num" x-model.number="form.max_concurrent" placeholder="0">
+            </div>
           </div>
           <label class="check-row"><input type="checkbox" class="checkbox checkbox-sm" x-model="form.local_paths">返回本地文件路径<span class="tooltip tooltip-right field-help" data-tip="在图片结果中附带服务器上的文件绝对路径（local_path），适合调用方与本服务运行在同一台服务器上。"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
           <div class="modal-action">
@@ -1516,6 +1530,14 @@
                   </div>
                   <span class="text-xs text-right" :class="results.storage?.ok ? 'text-success' : 'text-danger'" x-show="results.storage" x-text="results.storage?.text"></span>
                 </div>
+              </div>
+            </div>
+
+            <!-- 接口与回调 -->
+            <div x-show="tab === 'api'">
+              <div class="setting-row setting-row-block">
+                <div class="setting-text"><div class="setting-name">允许的回调地址</div><p class="setting-desc">callback_url 只能指向这些主机，每行一个：example.com、*.example.com（仅子域名）、IP 或 CIDR（如 10.0.0.0/8）。按地址中的主机名匹配，不解析域名。留空表示不限制。</p></div>
+                <textarea class="textarea textarea-sm mono" rows="5" :value="webhookHosts" @input="setWebhookHosts($event.target.value)" placeholder="hooks.example.com&#10;127.0.0.1"></textarea>
               </div>
             </div>
 

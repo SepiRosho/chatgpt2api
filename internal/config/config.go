@@ -26,6 +26,8 @@ type Config struct {
 	ProxyRuntime   ProxyRuntime    `yaml:"proxy_runtime" json:"proxy_runtime"`
 	Cache          CacheSettings   `yaml:"chat_completion_cache" json:"chat_completion_cache"`
 	MaxUploadMB    int64           `yaml:"max_upload_mb" json:"max_upload_mb"`
+	// WebhookAllowedHosts restricts callback_url hosts: "example.com", "*.example.com", an IP or a CIDR. Empty allows any host.
+	WebhookAllowedHosts []string `yaml:"webhook_allowed_hosts" json:"webhook_allowed_hosts"`
 	Port           string          `yaml:"-" json:"-"`
 	Bind           string          `yaml:"-" json:"-"`
 	Version        string          `yaml:"-" json:"-"`
@@ -201,6 +203,9 @@ func (c *Config) Update(values map[string]any) (map[string]any, error) {
 			if key == "proxy_runtime" {
 				value = preserveClearance(c.raw[key], value)
 			}
+			if key == "webhook_allowed_hosts" {
+				value = cleanHosts(value)
+			}
 			c.raw[key] = value
 		}
 	}
@@ -217,6 +222,7 @@ func (c *Config) Update(values map[string]any) (map[string]any, error) {
 	}
 	c.Proxy, c.BaseURL, c.SystemPrompt, c.DefaultModel, c.ThinkingEffort, c.Account, c.Image, c.ProxyRuntime, c.Cache = current.Proxy, current.BaseURL, current.SystemPrompt, current.DefaultModel, current.ThinkingEffort, current.Account, current.Image, current.ProxyRuntime, current.Cache
 	c.ImageModelName = current.ImageModelName
+	c.WebhookAllowedHosts = current.WebhookAllowedHosts
 	if current.MaxUploadMB > 0 {
 		c.MaxUploadMB = current.MaxUploadMB
 	}
@@ -243,6 +249,7 @@ func (c *Config) publicLocked() map[string]any {
 	result["refresh_account_interval_minute"] = c.Account.RefreshIntervalMinute
 	result["auto_remove_invalid_accounts"] = c.Account.AutoRemoveInvalid
 	result["remove_conversation_after_result"] = c.Account.RemoveConversation
+	result["webhook_allowed_hosts"] = append([]string{}, c.WebhookAllowedHosts...)
 	storage := map[string]any{}
 	data, _ := yaml.Marshal(c.Image.Storage)
 	yaml.Unmarshal(data, &storage)
@@ -252,6 +259,18 @@ func (c *Config) publicLocked() map[string]any {
 	maskSecrets(result)
 	return result
 }
+// cleanHosts trims webhook allowlist entries and drops blank lines.
+func cleanHosts(value any) []string {
+	items, _ := value.([]any)
+	result := []string{}
+	for _, item := range items {
+		if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+			result = append(result, strings.TrimSpace(text))
+		}
+	}
+	return result
+}
+
 func publicCopy(values map[string]any) map[string]any {
 	data, _ := yaml.Marshal(values)
 	result := map[string]any{}

@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/basketikun/chatgpt2api/internal/repository"
 	"github.com/basketikun/chatgpt2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -58,8 +57,8 @@ func (h *TaskHandler) imageGeneration(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
-	item, _, err := h.service.SubmitImage(c.Request.Context(), identity(c), service.ImageRequest{Prompt: body.Prompt, Model: body.Model, Count: body.Count, Size: body.Size, Quality: body.Quality, ResponseFormat: "url", BaseURL: requestBaseURL(c)}, body.HistoryID, body.TurnID, "image_generation", service.TaskOptions{CallbackURL: body.CallbackURL})
-	h.writeTask(c, item, err)
+	submission, err := h.service.SubmitImage(c.Request.Context(), identity(c), service.ImageRequest{Prompt: body.Prompt, Model: body.Model, Count: body.Count, Size: body.Size, Quality: body.Quality, ResponseFormat: "url", BaseURL: requestBaseURL(c)}, body.HistoryID, body.TurnID, "image_generation", service.TaskOptions{CallbackURL: body.CallbackURL, IdempotencyKey: idempotencyKey(c)})
+	h.writeTask(c, submission, err)
 }
 func (h *TaskHandler) imageEdit(c *gin.Context) {
 	request, err := parseImageRequest(c)
@@ -71,19 +70,19 @@ func (h *TaskHandler) imageEdit(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, errors.New("image file or image_url is required"))
 		return
 	}
-	item, _, err := h.service.SubmitImage(c.Request.Context(), identity(c), request, request.HistoryID, request.TurnID, "image_edit", service.TaskOptions{CallbackURL: request.CallbackURL})
-	h.writeTask(c, item, err)
+	submission, err := h.service.SubmitImage(c.Request.Context(), identity(c), request, request.HistoryID, request.TurnID, "image_edit", service.TaskOptions{CallbackURL: request.CallbackURL, IdempotencyKey: idempotencyKey(c)})
+	h.writeTask(c, submission, err)
 }
-func (h *TaskHandler) writeTask(c *gin.Context, item repository.Task, err error) {
-	if errors.Is(err, service.ErrTooManyTasks) {
-		writeError(c, http.StatusTooManyRequests, err)
-		return
-	}
+func (h *TaskHandler) writeTask(c *gin.Context, submission service.Submission, err error) {
 	if err != nil {
-		writeResult(c, nil, err)
+		status, body := submitErrorPayload(err)
+		c.JSON(status, gin.H{"detail": gin.H{"error": body["message"], "code": body["code"]}})
 		return
 	}
-	writeResult(c, h.service.TaskPayload(item, identity(c).LocalPaths), nil)
+	if submission.Replayed {
+		c.Header("Idempotent-Replayed", "true")
+	}
+	writeResult(c, h.service.TaskPayload(submission.Task, identity(c).LocalPaths), nil)
 }
 func splitQuery(value string) []string {
 	if value == "" {
@@ -91,6 +90,7 @@ func splitQuery(value string) []string {
 	}
 	return strings.Split(value, ",")
 }
+
 type ImageGenerationRequest struct {
 	Prompt    string `json:"prompt" binding:"required"`
 	HistoryID *int64 `json:"history_id"`
