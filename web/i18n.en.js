@@ -440,6 +440,7 @@ const exact = {
   "获取到上游图片": "Upstream images received",
   "图片已保存": "Image saved",
   "更换账号重试": "Retrying with another account",
+  "账号生图额度已用尽": "Account out of image quota",
   "上游返回音频": "Upstream returned audio",
   "文本生成": "Text generation",
   "文生图": "Text to image",

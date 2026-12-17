@@ -314,7 +314,17 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 			// 生成图片后助手也会附带说明文字，只有会话里没有图片时才视为拒绝
 			var ids []string
 			if ids, err = client.ImageIDs(ctx, conversationID); err == nil && len(ids) == 0 {
-				err = &ImageError{Err: errors.New(policyText.String()), Status: 400, Type: "invalid_request_error", Code: "content_policy_violation"}
+				reply := policyText.String()
+				if isQuotaRefusal(reply) {
+					// This account is out of image quota even if ChatGPT's quota endpoint says otherwise:
+					// block it until the time named in the reply and let the caller retry another account.
+					until := quotaResetTime(reply, time.Now())
+					s.accounts.MarkImageLimited(context.Background(), token, until, reply)
+					callLog.Add("账号生图额度已用尽", map[string]any{"position": index, "account_email": email, "limited_until": until.Format(time.RFC3339)})
+					err = &ImageError{Err: errors.New(reply), Status: http.StatusTooManyRequests, Type: "insufficient_quota", Code: "account_quota_exhausted"}
+				} else {
+					err = &ImageError{Err: errors.New(reply), Status: 400, Type: "invalid_request_error", Code: "content_policy_violation"}
+				}
 			}
 		}
 		if err == nil {
@@ -371,11 +381,21 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 		wait.Add(1)
 		go func(index int) {
 			defer wait.Done()
+			// Quota refusals block the refusing account, so retrying them always moves to a
+			// different account; they don't use up AccountRetries (capped so it can't spin).
+			quotaRetries := 0
 			for attempt := 0; ; attempt++ {
 				result, retryable, err := s.generateImage(ctx, request, callLog, index)
 				if err == nil {
 					results[index] = result
 					return
+				}
+				var imageErr *ImageError
+				if errors.As(err, &imageErr) && imageErr.Code == "account_quota_exhausted" && quotaRetries < 20 && ctx.Err() == nil {
+					quotaRetries++
+					attempt--
+					callLog.Add("更换账号重试", map[string]any{"position": index, "reason": "account_quota_exhausted"})
+					continue
 				}
 				if !retryable || attempt >= s.config.Image.AccountRetries || ctx.Err() != nil {
 					errs <- err

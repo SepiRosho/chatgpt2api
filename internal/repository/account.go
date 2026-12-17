@@ -25,6 +25,9 @@ type Account struct {
 	Nickname      string  `gorm:"size:255;not null;default:''"`
 	Remaining     int     `gorm:"not null;default:0"`
 	ResetAfter    *string `gorm:"size:64"`
+	// ImageLimitedUntil (RFC3339, UTC) is set when ChatGPT refuses an image for quota; until
+	// then the account stays rate-limited even if ChatGPT's quota endpoint reports images left.
+	ImageLimitedUntil *string `gorm:"size:32"`
 	Success       int     `gorm:"not null;default:0"`
 	Fail          int     `gorm:"not null;default:0"`
 	LastUsedAt    *string `gorm:"size:32"`

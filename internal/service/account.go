@@ -357,6 +357,14 @@ func (s *AccountService) remoteInfo(ctx context.Context, token string) (reposito
 	}
 	item.LastError = nil
 	values := map[string]any{"quota": item.Quota, "remaining": item.Remaining, "reset_after": item.ResetAfter, "status": item.Status, "last_error": nil}
+	// ChatGPT refused an image for quota until a time its quota endpoint doesn't reflect:
+	// keep the account out of rotation until then, and clear the block once it has passed.
+	if until, blocked := imageLimitedUntil(item); blocked {
+		values["status"], values["quota"], values["remaining"], values["reset_after"] = "限流", 0, 0, until.Format(time.RFC3339)
+		delete(values, "last_error")
+	} else if item.ImageLimitedUntil != nil {
+		values["image_limited_until"] = nil
+	}
 	// Tokens without a plan claim (e.g. from "sign in to an account") would otherwise stay "free" forever.
 	if !hasPlanClaim(active) || item.AccountID == "" {
 		if plan, accountID, err := chatgpt.NewOpenAIBackendAPI(active, item.Proxy, s.proxy, s.proxy.config).WithAccountID(item.AccountID).AccountPlan(ctx); err == nil {
@@ -369,6 +377,25 @@ func (s *AccountService) remoteInfo(ctx context.Context, token string) (reposito
 		}
 	}
 	return s.repo.UpdateAccount(ctx, email, values)
+}
+
+// MarkImageLimited takes an account out of image rotation until the given time, after
+// ChatGPT refused an image for quota.
+func (s *AccountService) MarkImageLimited(ctx context.Context, token string, until time.Time, reason string) {
+	stamp := until.UTC().Format(time.RFC3339)
+	s.repo.UpdateAccount(ctx, tokenEmail(token), map[string]any{"status": "限流", "quota": 0, "remaining": 0, "reset_after": stamp, "image_limited_until": stamp, "last_error": truncate(reason, 300)})
+}
+
+// imageLimitedUntil returns the end of a quota block that is still in effect.
+func imageLimitedUntil(item repository.Account) (time.Time, bool) {
+	if item.ImageLimitedUntil == nil {
+		return time.Time{}, false
+	}
+	until, err := time.Parse(time.RFC3339, *item.ImageLimitedUntil)
+	if err != nil || !until.After(time.Now()) {
+		return time.Time{}, false
+	}
+	return until, true
 }
 
 func itemTokens(items []repository.Account) []string {
