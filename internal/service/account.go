@@ -24,6 +24,16 @@ const codexClientID = "app_EMoamEEZ73f0CkXaXp7hrann"
 type AccountService struct {
 	repo  *repository.Repository
 	proxy *ProxyService
+	// planChecked records when each account's plan was last confirmed with ChatGPT (email → time.Time).
+	planChecked sync.Map
+}
+
+// planCheckInterval is how often an account's plan is re-confirmed with ChatGPT.
+const planCheckInterval = time.Hour
+
+func (s *AccountService) planCheckDue(email string) bool {
+	last, ok := s.planChecked.Load(email)
+	return !ok || time.Since(last.(time.Time)) >= planCheckInterval
 }
 
 func NewAccountService(repo *repository.Repository, proxy *ProxyService) *AccountService {
@@ -365,9 +375,12 @@ func (s *AccountService) remoteInfo(ctx context.Context, token string) (reposito
 	} else if item.ImageLimitedUntil != nil {
 		values["image_limited_until"] = nil
 	}
-	// Tokens without a plan claim (e.g. from "sign in to an account") would otherwise stay "free" forever.
-	if !hasPlanClaim(active) || item.AccountID == "" {
+	// Ask ChatGPT for the current plan: always for tokens without a plan claim (they'd stay "free"
+	// forever), and at most hourly for the rest, since a token's claim is frozen at issue time and
+	// would keep saying "plus" after a subscription lapses.
+	if !hasPlanClaim(active) || item.AccountID == "" || s.planCheckDue(email) {
 		if plan, accountID, err := chatgpt.NewOpenAIBackendAPI(active, item.Proxy, s.proxy, s.proxy.config).WithAccountID(item.AccountID).AccountPlan(ctx); err == nil {
+			s.planChecked.Store(email, time.Now())
 			if plan != "" {
 				values["type"] = plan
 			}
