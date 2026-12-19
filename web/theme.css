@@ -3,14 +3,16 @@
  * "aurora glass" look in light and dark mode, then adds the effects tokens
  * can't express (glass surfaces, gradient accents, glow, motion).
  *
- * Mode: <html data-mode="light|dark"> is set before first paint by the inline
- * script in index.html (preference stored under chatgpt2api_theme).
+ * Mode: <html data-theme="light|dark"> is set before first paint by the upstream
+ * theme script in index.html (preference stored under chatgpt2api_theme). Light tokens
+ * use :root[data-theme="light"] too, to outrank index.css's equally specific block.
  * daisyUI keeps its rules in @layer, so unlayered rules here always win; button
  * variants are therefore excluded explicitly with :not(...).
  */
 
 /* ---------- Tokens: light ---------- */
-:root {
+:root,
+:root[data-theme="light"] {
   color-scheme: light;
 
   --accent-1: #7c5cff;
@@ -69,7 +71,9 @@
   --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-display: "Space Grotesk", "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
-  --layout-sidebar: 264px;
+  --layout-sidebar: 248px;
+  /* v2.2.0 added a row menu and cooldown column to the accounts table; give pages more width */
+  --layout-content: 1360px;
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* daisyUI mapping */
@@ -87,7 +91,7 @@
 }
 
 /* ---------- Tokens: dark ---------- */
-:root[data-mode="dark"] {
+:root[data-theme="dark"] {
   color-scheme: dark;
 
   --accent-ink: #b9a8ff;
@@ -141,7 +145,8 @@
 }
 
 /* ---------- Canvas: aurora + grid ---------- */
-html {
+:root,
+:root[data-theme] {
   background: var(--color-bg);
 }
 
@@ -461,6 +466,11 @@ body::after {
 }
 
 /* ---------- Tables ---------- */
+/* Tighter cells so wide tables (accounts: name, cooldown, row menu) fit without scrolling. */
+.panel.panel-flush .table :where(th, td) {
+  padding-inline: var(--space-2);
+}
+
 .table :where(th) {
   font-size: 10.5px;
   font-weight: var(--weight-semibold);
@@ -575,8 +585,8 @@ ui-select > button:focus-visible {
   box-shadow: 0 1px 2px rgb(0 0 0 / 12%), 0 0 0 1px var(--color-border), 0 4px 14px -6px rgb(124 92 255 / 40%);
 }
 
-:root[data-mode="dark"] .tabs-box .tab-active,
-:root[data-mode="dark"] .tabs-box .tab.tab-active:not(.tab-disabled, [disabled]) {
+:root[data-theme="dark"] .tabs-box .tab-active,
+:root[data-theme="dark"] .tabs-box .tab.tab-active:not(.tab-disabled, [disabled]) {
   background: rgb(255 255 255 / 10%);
 }
 
@@ -832,25 +842,16 @@ ui-icon.login-logo {
   color: var(--accent-2);
 }
 
-/* ---------- Theme toggle ---------- */
-.theme-toggle ui-icon {
-  transition: transform 500ms var(--ease-spring);
-}
-
-.theme-toggle:hover ui-icon {
-  transform: rotate(-25deg);
-}
-
 /* ---------- Dark-mode details ---------- */
-:root[data-mode="dark"] .skeleton {
+:root[data-theme="dark"] .skeleton {
   background-color: rgb(255 255 255 / 5%);
 }
 
-:root[data-mode="dark"] .chat-task-loading::after {
+:root[data-theme="dark"] .chat-task-loading::after {
   opacity: 0.12;
 }
 
-:root[data-mode="dark"] img {
+:root[data-theme="dark"] img {
   color-scheme: normal;
 }
 

@@ -6,13 +6,19 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/basketikun/chatgpt2api/internal/config"
 	"github.com/basketikun/chatgpt2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
 
-type TaskHandler struct{ service *service.TaskService }
+type TaskHandler struct {
+	service  *service.TaskService
+	resolver *localImageResolver
+}
 
-func NewTaskHandler(service *service.TaskService) *TaskHandler { return &TaskHandler{service: service} }
+func NewTaskHandler(service *service.TaskService, uploads *service.UploadService, images *service.ImageService, cfg *config.Config) *TaskHandler {
+	return &TaskHandler{service: service, resolver: newLocalImageResolver(uploads, images, cfg)}
+}
 func (h *TaskHandler) RegisterRoutes(router *gin.RouterGroup) {
 	router.GET("/tasks", h.list)
 	router.POST("/tasks/image-generation", h.imageGeneration)
@@ -61,7 +67,7 @@ func (h *TaskHandler) imageGeneration(c *gin.Context) {
 	h.writeTask(c, submission, err)
 }
 func (h *TaskHandler) imageEdit(c *gin.Context) {
-	request, err := parseImageRequest(c)
+	request, err := parseImageRequestWithResolver(c, h.resolver)
 	if err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
@@ -70,6 +76,7 @@ func (h *TaskHandler) imageEdit(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, errors.New("image file or image_url is required"))
 		return
 	}
+	request.ResponseFormat = "url"
 	submission, err := h.service.SubmitImage(c.Request.Context(), identity(c), request, request.HistoryID, request.TurnID, "image_edit", service.TaskOptions{CallbackURL: request.CallbackURL, IdempotencyKey: idempotencyKey(c)})
 	h.writeTask(c, submission, err)
 }
