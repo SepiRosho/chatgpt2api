@@ -27,7 +27,7 @@ const maxActiveTasks = 10
 // idempotencyWindow is how long an Idempotency-Key keeps pointing at its task.
 const idempotencyWindow = 24 * time.Hour
 
-var ErrTooManyTasks = errors.New("进行中的任务太多了，请等一部分完成后再提交")
+var ErrTooManyTasks = errors.New("è؟›è،Œن¸­çڑ„ن»»هٹ،ه¤ھه¤ڑن؛†ï¼Œè¯·ç­‰ن¸€éƒ¨هˆ†ه®Œوˆگهگژه†چوڈگن؛¤")
 
 // ErrInvalidCallbackURL is returned when callback_url is not an absolute http(s) URL.
 var ErrInvalidCallbackURL = errors.New("callback_url must be an absolute http or https URL")
@@ -194,30 +194,6 @@ func (s *TaskService) SubmitImage(ctx context.Context, identity Identity, reques
 	if options.PinnedEmail == "" {
 		options.PinnedEmail = PinnedAccount(ctx)
 	}
-	if err := CallbackAllowed(s.config.WebhookAllowedHosts, options.CallbackURL); err != nil {
-		return Submission{}, err
-	}
-	s.submitMu.Lock()
-	defer s.submitMu.Unlock()
-	if options.IdempotencyKey != "" {
-		existing, err := s.repo.TaskByIdempotencyKey(ctx, identity.ID, options.IdempotencyKey)
-		switch {
-		case err == nil && time.Since(existing.CreatedAt) < idempotencyWindow:
-			if existing.Type != kind || existing.Prompt != request.Prompt {
-				return Submission{}, ErrIdempotencyMismatch
-			}
-			return Submission{Task: existing, Done: s.subscribe(existing), Replayed: true}, nil
-		case err == nil:
-			if err := s.repo.ReleaseIdempotencyKey(ctx, existing.ID); err != nil {
-				return Submission{}, err
-			}
-		case !errors.Is(err, repository.ErrNotFound):
-			return Submission{}, err
-		}
-	}
-	if err := s.checkLimits(ctx, identity, request, options); err != nil {
-		return Submission{}, err
-	}
 	if s.config.BaseURL != "" {
 		request.BaseURL = s.config.BaseURL
 	}
@@ -229,6 +205,43 @@ func (s *TaskService) SubmitImage(ctx context.Context, identity Identity, reques
 	}
 	now := time.Now().UTC()
 	item := repository.Task{OwnerID: identity.ID, HistoryID: historyID, TurnID: turnID, Title: taskTitle, Type: kind, Status: "queued", Prompt: request.Prompt, Model: request.Model, Size: request.Size, Quality: request.Quality, OutputCount: request.Count, BaseURL: request.BaseURL, CallbackURL: options.CallbackURL, CreatedAt: now, UpdatedAt: now}
+	submission, err := s.enqueue(ctx, identity, item, options)
+	if err != nil {
+		return Submission{}, err
+	}
+	submission.Done = s.subscribe(submission.Task)
+	if !submission.Replayed {
+		go s.runImage(identity, submission.Task, request, options)
+	}
+	return submission, nil
+}
+
+// enqueue serializes idempotency, quota checks and creation for both media types.
+func (s *TaskService) enqueue(ctx context.Context, identity Identity, item repository.Task, options TaskOptions) (Submission, error) {
+	if err := CallbackAllowed(s.config.WebhookAllowedHosts, options.CallbackURL); err != nil {
+		return Submission{}, err
+	}
+	s.submitMu.Lock()
+	defer s.submitMu.Unlock()
+	if options.IdempotencyKey != "" {
+		existing, err := s.repo.TaskByIdempotencyKey(ctx, identity.ID, options.IdempotencyKey)
+		switch {
+		case err == nil && time.Since(existing.CreatedAt) < idempotencyWindow:
+			if existing.Type != item.Type || existing.Prompt != item.Prompt {
+				return Submission{}, ErrIdempotencyMismatch
+			}
+			return Submission{Task: existing, Replayed: true}, nil
+		case err == nil:
+			if err := s.repo.ReleaseIdempotencyKey(ctx, existing.ID); err != nil {
+				return Submission{}, err
+			}
+		case !errors.Is(err, repository.ErrNotFound):
+			return Submission{}, err
+		}
+	}
+	if err := s.checkLimits(ctx, identity, item, options); err != nil {
+		return Submission{}, err
+	}
 	if options.IdempotencyKey != "" {
 		key := options.IdempotencyKey
 		item.IdempotencyKey = &key
@@ -247,33 +260,31 @@ func (s *TaskService) SubmitImage(ctx context.Context, identity Identity, reques
 	if err != nil {
 		return Submission{}, err
 	}
-	done := s.subscribe(item)
-	go s.runImage(identity, item, request, options)
-	return Submission{Task: item, Done: done}, nil
+	return Submission{Task: item}, nil
 }
 
 // checkLimits enforces the per-key concurrency cap and daily quota (admin is never limited),
 // and the default active-task limit for async requests. Callers hold submitMu.
-func (s *TaskService) checkLimits(ctx context.Context, identity Identity, request ImageRequest, options TaskOptions) error {
+func (s *TaskService) checkLimits(ctx context.Context, identity Identity, item repository.Task, options TaskOptions) error {
 	if identity.MaxConcurrent > 0 || !options.Unlimited {
 		active, err := s.repo.CountActiveTasks(ctx, identity.ID)
 		if err != nil {
 			return err
 		}
 		if identity.MaxConcurrent > 0 && active >= int64(identity.MaxConcurrent) {
-			return &LimitError{Code: "concurrency_limit_exceeded", Message: fmt.Sprintf("This key allows %s at a time and %d in progress. Wait for one to finish.", countNoun(int64(identity.MaxConcurrent), "image job", "image jobs"), active)}
+			return &LimitError{Code: "concurrency_limit_exceeded", Message: fmt.Sprintf("This key allows %s at a time and %d in progress. Wait for one to finish.", countNoun(int64(identity.MaxConcurrent), "job", "jobs"), active)}
 		}
 		if identity.MaxConcurrent == 0 && !options.Unlimited && active >= maxActiveTasks {
 			return ErrTooManyTasks
 		}
 	}
-	if identity.DailyImageLimit > 0 {
+	if item.Type != VideoGeneration && identity.DailyImageLimit > 0 {
 		used, err := s.ImagesUsed24h(ctx, identity.ID)
 		if err != nil {
 			return err
 		}
-		if used+int64(request.Count) > int64(identity.DailyImageLimit) {
-			return &LimitError{Code: "daily_image_limit_exceeded", Message: fmt.Sprintf("This key allows %s per 24 hours; %d used, %d requested.", countNoun(int64(identity.DailyImageLimit), "image", "images"), used, request.Count)}
+		if used+int64(item.OutputCount) > int64(identity.DailyImageLimit) {
+			return &LimitError{Code: "daily_image_limit_exceeded", Message: fmt.Sprintf("This key allows %s per 24 hours; %d used, %d requested.", countNoun(int64(identity.DailyImageLimit), "image", "images"), used, item.OutputCount)}
 		}
 	}
 	return nil
@@ -423,7 +434,11 @@ func (s *TaskService) TaskPayload(item repository.Task, localPaths bool) map[str
 	for _, result := range item.Results {
 		entry := map[string]any{"position": result.Position, "type": result.Type, "name": result.Name, "url": result.URL, "revised_prompt": result.RevisedPrompt, "content_type": result.ContentType, "size": result.Size}
 		if localPaths {
-			entry["local_path"] = s.LocalPath(result.Path)
+			if result.Type == "video" {
+				entry["local_path"] = VideoPath(result.Path)
+			} else {
+				entry["local_path"] = s.LocalPath(result.Path)
+			}
 		}
 		results = append(results, entry)
 	}
@@ -450,9 +465,13 @@ func (s *TaskService) deliverWebhook(identity Identity, task repository.Task) {
 		s.repo.UpdateTaskCallback(context.Background(), task.ID, "blocked: host not in allowed webhook hosts")
 		return
 	}
-	event := "image.task.succeeded"
+	media := "image"
+	if task.Type == VideoGeneration {
+		media = "video"
+	}
+	event := media + ".task.succeeded"
 	if task.Status != "success" {
-		event = "image.task.failed"
+		event = media + ".task.failed"
 	}
 	body, _ := json.Marshal(map[string]any{"event": event, "task": s.TaskPayload(task, identity.LocalPaths)})
 	status := ""

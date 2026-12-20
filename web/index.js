@@ -2742,6 +2742,196 @@ Alpine.data("keys", () => ({
   },
 }));
 
+/* ---------- 页面：muse ---------- */
+/** Muse 号池：账号由 Muse 服务（muse2api）管理，这里通过 /api/muse/admin/* 转发调用。 */
+Alpine.data("muse", () => ({
+  status: { enabled: false, reachable: false, error: "" },
+  items: [],
+  loading: true,
+  busy: "",
+  form: { open: false, id: "", label: "", cookie: "", proxy: "", hadProxy: false, error: "", warning: "", saving: false },
+
+  async init() {
+    await this.load();
+  },
+
+  async load() {
+    try {
+      this.status = await api("/api/muse/status");
+      if (this.status.reachable) {
+        const data = await api("/api/muse/admin/accounts");
+        this.items = Array.isArray(data?.accounts) ? data.accounts : [];
+      } else {
+        this.items = [];
+      }
+    } catch (error) {
+      this.status = { enabled: true, reachable: false, error: error.message };
+    } finally {
+      this.loading = false;
+    }
+  },
+
+  get statusLabel() {
+    if (!this.status.enabled) return "未启用";
+    return this.status.reachable ? "已连接" : "未连接";
+  },
+
+  get stats() {
+    const count = (state) => this.items.filter((item) => this.state(item) === state).length;
+    return [
+      { key: "total", label: "账号", value: this.items.length },
+      { key: "active", label: "正常账号", value: count("active") },
+      { key: "cooling", label: "冷却中", value: count("cooling") },
+      { key: "invalid", label: "失效", value: count("invalid") },
+      { key: "disabled", label: "已禁用", value: count("disabled") },
+    ];
+  },
+
+  state(item) {
+    if (item.enabled === false) return "disabled";
+    if (item.ok === false) return "invalid";
+    if (item.video_cooldown_until && item.video_cooldown_until * 1000 > Date.now()) return "cooling";
+    if (item.ok === true) return "active";
+    return "unchecked";
+  },
+
+  stateLabel(item) {
+    return { disabled: "已禁用", invalid: "失效", cooling: "视频冷却", active: "正常", unchecked: "未检测" }[this.state(item)];
+  },
+
+  stateClass(item) {
+    return { disabled: "", invalid: "badge-error", cooling: "badge-warning", active: "badge-success", unchecked: "badge-info" }[this.state(item)];
+  },
+
+  quotaText(item) {
+    const quota = item.quota;
+    if (!quota || typeof quota !== "object") return "—";
+    const parts = [];
+    if (quota.plan) parts.push(quota.plan);
+    if (quota.weekly_used_pct !== undefined) parts.push(`本周已用 ${quota.weekly_used_pct}%`);
+    return parts.join(" · ") || "—";
+  },
+
+  proxyHost(server) {
+    try {
+      return new URL(server).host;
+    } catch {
+      return server;
+    }
+  },
+
+  openAdd() {
+    this.form = { open: true, id: "", label: "", cookie: "", proxy: "", hadProxy: false, error: "", warning: "", saving: false };
+  },
+
+  openEdit(item) {
+    this.form = { open: true, id: item.id, label: item.label || "", cookie: "", proxy: item.proxy?.server || "", hadProxy: Boolean(item.proxy?.server), error: "", warning: "", saving: false };
+  },
+
+  /** 解析粘贴的 Cookie：JSON 导出（数组或对象）转成 cookies 对象，其余按 Cookie 请求头原样提交。 */
+  cookiePayload(text) {
+    const value = text.trim();
+    if (value.startsWith("[") || value.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(value);
+        const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.cookies) ? parsed.cookies : null);
+        if (list) return { cookies: Object.fromEntries(list.filter((c) => c?.name).map((c) => [c.name, String(c.value ?? "")])) };
+        return { cookies: Object.fromEntries(Object.entries(parsed).map(([k, v]) => [k, String(v)])) };
+      } catch {
+        // 不是合法 JSON，按请求头处理
+      }
+    }
+    return { cookie_header: value };
+  },
+
+  async save() {
+    this.form.saving = true;
+    this.form.error = "";
+    this.form.warning = "";
+    const proxy = this.form.proxy.trim();
+    try {
+      if (!this.form.id) {
+        const body = { label: this.form.label.trim(), ...this.cookiePayload(this.form.cookie) };
+        if (proxy) body.proxy = { server: proxy };
+        const result = await api("/api/muse/admin/accounts", { method: "POST", body });
+        await this.load();
+        if (result?.warning) {
+          this.form.warning = result.warning;
+          return;
+        }
+        toast("账号已添加，正在测试会话…", "success", "circle-check");
+        this.form.open = false;
+        const added = result?.added?.[0];
+        if (added) await this.run({ id: added.id }, "test");
+        return;
+      }
+      const body = { label: this.form.label.trim() };
+      const current = this.items.find((item) => item.id === this.form.id);
+      if (proxy !== (current?.proxy?.server || "")) body.proxy = proxy ? { server: proxy } : null;
+      await api(`/api/muse/admin/accounts/${encodeURIComponent(this.form.id)}`, { method: "PATCH", body });
+      if (this.form.cookie.trim()) {
+        await api(`/api/muse/admin/accounts/${encodeURIComponent(this.form.id)}/cookies`, { method: "POST", body: this.cookiePayload(this.form.cookie) });
+      }
+      this.form.open = false;
+      await this.load();
+    } catch (error) {
+      this.form.error = error.message;
+    } finally {
+      this.form.saving = false;
+    }
+  },
+
+  async patch(item, body) {
+    try {
+      await api(`/api/muse/admin/accounts/${encodeURIComponent(item.id)}`, { method: "PATCH", body });
+    } catch (error) {
+      toast(error.message);
+    }
+    await this.load();
+  },
+
+  /** 账号操作：test（测试会话）、quota（查询额度）、clear-cooldown（解除视频冷却）。 */
+  async run(item, action) {
+    this.busy = `${item.id}:${action}`;
+    try {
+      const result = await api(`/api/muse/admin/accounts/${encodeURIComponent(item.id)}/${action}`, { method: "POST" });
+      if (action === "test") {
+        toast(result?.message || (result?.ok ? "会话有效" : "测试失败"), result?.ok ? "success" : "error", result?.ok ? "circle-check" : "");
+      } else if (action === "quota") {
+        toast(this.quotaText({ quota: result }) === "—" ? "已刷新额度" : this.quotaText({ quota: result }), "success", "gauge");
+      }
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      this.busy = "";
+    }
+    await this.load();
+  },
+
+  async keepaliveAll() {
+    this.busy = "keepalive";
+    try {
+      await api("/api/muse/admin/accounts/keepalive", { method: "POST" });
+      toast("已开始为全部账号续期会话", "success", "clock-3");
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      this.busy = "";
+    }
+    await this.load();
+  },
+
+  async remove(item) {
+    if (!await confirmDialog({ title: "删除 Muse 账号", text: `删除「${item.label || item.id}」后，它将不再参与 Muse 请求。`, ok: "删除" })) return;
+    try {
+      await api(`/api/muse/admin/accounts/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    } catch (error) {
+      toast(error.message);
+    }
+    await this.load();
+  },
+}));
+
 /* ---------- 页面：gallery ---------- */
 Alpine.data("gallery", () => ({
   items: [],
@@ -2988,6 +3178,7 @@ const SETTING_TABS = [
   { key: "image", label: "图片生成", fields: ["base_url", "image_retention_days", "image_poll_timeout_secs", "image_account_concurrency", "image_account_retries", "image_account_daily_limit", "remove_conversation_after_result"] },
   { key: "storage", label: "图片存储", fields: ["image_storage"] },
   { key: "api", label: "接口与回调", fields: ["webhook_allowed_hosts"] },
+  { key: "muse", label: "Muse", fields: ["muse"] },
   { key: "proxy", label: "网络代理", fields: ["proxy"] },
   { key: "clearance", label: "FlareSolverr", fields: ["proxy_runtime"] },
 ];
@@ -3050,6 +3241,16 @@ Alpine.data("settings", () => ({
   },
   setWebhookHosts(value) {
     this.config.webhook_allowed_hosts = value.split("\n");
+  },
+
+  /** 用已保存的设置检查 Muse 服务能否连通。 */
+  async checkMuse() {
+    await this.run("muse-check", async () => {
+      const status = await api("/api/muse/status");
+      this.results.muse = status.reachable
+        ? { ok: true, text: `已连接，${status.accounts ?? 0} 个账号` }
+        : { ok: false, text: status.enabled ? (status.error || "无法连接") : "Muse 未启用" };
+    });
   },
 
   isDirty(tab) {
@@ -3152,6 +3353,18 @@ const docs = [
   -d '{"model":"gpt-6-mini","max_tokens":1024,"messages":[{"role":"user","content":"Hello"}]}'`,
   },
   {
+    title: "视频生成（Muse）", method: "POST", path: "/v1/videos",
+    input: [["prompt", "string", "视频描述。"], ["model", "string", "可选，默认 muse-video-2.0。"], ["duration", "number", "可选，时长 4–30 秒。"], ["aspect_ratio", "string", "可选，21:9、16:9、4:3、1:1、3:4、9:16。"], ["images", "array", "可选，参考图（URL 或 data URL），第一张作为起始画面。"], ["video_mode", "string", "可选，edit 修改参考视频，extend 接着参考视频续拍。"], ["callback_url", "string", "可选，完成后回调该地址（签名方式同图片任务）。"], ["Idempotency-Key", "header", "可选，重试时带上相同的值，24 小时内返回原任务。"]],
+    output: [["id", "string", "任务编号，用于查询。"], ["status", "string", "queued、in_progress、completed 或 failed。"], ["url", "string", "完成后的视频地址。"], ["local_path", "string", "仅开启本地路径的密钥：服务器上的文件路径。"]],
+    example: (base, key) => `curl ${base}/v1/videos \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer ${key}" \\
+  -d '{"model":"muse-video-2.0","prompt":"a paper boat on a calm pond","duration":5,"aspect_ratio":"16:9"}'
+
+# 查询进度与结果；完成后也可 GET /v1/videos/{id}/content 直接下载
+curl ${base}/v1/videos/{id} -H "Authorization: Bearer ${key}"`,
+  },
+  {
     title: "图片生成", method: "POST", path: "/v1/images/generations",
     input: [["prompt", "string", "图片生成提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["response_format", "string", "可选，默认 b64_json。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"], ["Idempotency-Key", "header", "可选，重试时带上相同的值：24 小时内返回原任务而不重复生成；同一个值用于不同请求返回 409。"], ["account_id", "number", "可选，号池账号编号（见 GET /api/pool/status），请求只走这个账号、不轮换；也可用请求头 X-Account-Id。密钥只能指定其订阅等级允许的账号。"]],
     output: [["data", "array", "图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"], ["429", "error", "超出密钥限额：code 为 daily_image_limit_exceeded、concurrency_limit_exceeded 或 too_many_active_tasks。"]],
@@ -3242,6 +3455,7 @@ const routes = {
   "/chat": { page: "chat" },
   "/accounts": { page: "accounts", role: ADMIN },
   "/keys": { page: "keys", role: ADMIN },
+  "/muse": { page: "muse", role: ADMIN },
   "/gallery": { page: "gallery", role: ADMIN },
   "/logs": { page: "logs", role: ADMIN },
   "/settings": { page: "settings", role: ADMIN },
@@ -3254,6 +3468,7 @@ const adminNav = [
   { group: "管理" },
   { path: "/overview", label: "概览", icon: "layout-dashboard" },
   { path: "/accounts", label: "号池", icon: "users-round" },
+  { path: "/muse", label: "Muse 号池", icon: "sparkles" },
   { path: "/keys", label: "API 密钥", icon: "key-round" },
   { path: "/gallery", label: "图库", icon: "images" },
   { path: "/logs", label: "日志", icon: "scroll-text" },

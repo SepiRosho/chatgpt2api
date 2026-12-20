@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"github.com/basketikun/chatgpt2api/internal/muse"
 	"time"
 
 	"github.com/basketikun/chatgpt2api/internal/repository"
@@ -28,6 +29,7 @@ type PoolAccountStatus struct {
 // PoolStatus summarizes the account pool: totals per status and one entry per account (full
 // details for the admin key). Statuses combine the stored status with runtime cooldowns.
 type PoolStatus struct {
+	Muse        map[string]any      `json:"muse,omitempty"`
 	Total       int                 `json:"total"`
 	Counts      map[string]int      `json:"counts"`
 	ImagesToday int                 `json:"images_today"`
@@ -90,5 +92,46 @@ func (s *AccountService) PoolStatus(ctx context.Context, admin bool) (PoolStatus
 		}
 		result.Accounts = append(result.Accounts, entry)
 	}
+	if s.proxy != nil && s.proxy.config != nil {
+		client := muse.NewClient(s.proxy.config)
+		if client.Enabled() {
+			result.Muse = musePool(ctx, client, admin)
+		}
+	}
 	return result, nil
+}
+
+func musePool(ctx context.Context, client *muse.Client, admin bool) map[string]any {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	accounts, err := client.Accounts(ctx)
+	if err != nil {
+		message := "Muse is unavailable"
+		if admin {
+			message = err.Error()
+		}
+		return map[string]any{"reachable": false, "error": message}
+	}
+	counts := map[string]int{"disabled": 0, "invalid": 0, "cooling_down": 0, "active": 0}
+	entries := make([]map[string]any, 0, len(accounts))
+	now := float64(time.Now().Unix())
+	for _, a := range accounts {
+		until, _ := a["video_cooldown_until"].(float64)
+		status := "active"
+		switch {
+		case a["enabled"] == false:
+			status = "disabled"
+		case a["ok"] == false:
+			status = "invalid"
+		case until > now:
+			status = "cooling_down"
+		}
+		counts[status]++
+		entry := map[string]any{"id": a["id"], "status": status, "video_24h_count": a["video_24h_count"], "video_cooldown_until": a["video_cooldown_until"]}
+		if admin {
+			entry["label"], entry["note"] = a["label"], a["note"]
+		}
+		entries = append(entries, entry)
+	}
+	return map[string]any{"reachable": true, "total": len(entries), "counts": counts, "accounts": entries}
 }

@@ -58,6 +58,8 @@ func main() {
 	taskHandler.RegisterRoutes(api)
 	handler.NewPoolStatusHandler(accountService).RegisterRoutes(api)
 	admin := engine.Group("/api", identity, handler.Admin)
+	handler.RegisterMuseAdmin(admin, cfg, aiService.Muse)
+	handler.RegisterPublicVideos(engine)
 	handler.NewAccountHandler(accountService).RegisterRoutes(admin)
 	authHandler.RegisterRoutes(admin)
 	systemHandler.RegisterRoutes(admin)

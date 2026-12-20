@@ -9,11 +9,13 @@ import (
 	"time"
 
 	"github.com/basketikun/chatgpt2api/internal/config"
+	"github.com/basketikun/chatgpt2api/internal/muse"
 	"github.com/basketikun/chatgpt2api/internal/repository"
 	chatgpt "github.com/basketikun/chatgpt2api/internal/upstream"
 )
 
 type CatalogService struct {
+	Muse      *muse.Client
 	accounts  *AccountService
 	proxy     *ProxyService
 	config    *config.Config
@@ -24,7 +26,7 @@ type CatalogService struct {
 }
 
 func NewCatalogService(accounts *AccountService, proxy *ProxyService, config *config.Config) *CatalogService {
-	return &CatalogService{accounts: accounts, proxy: proxy, config: config, models: map[string]map[string]bool{}}
+	return &CatalogService{Muse: muse.NewClient(config), accounts: accounts, proxy: proxy, config: config, models: map[string]map[string]bool{}}
 }
 
 func (s *CatalogService) List(ctx context.Context, refresh bool) ([]string, error) {

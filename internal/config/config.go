@@ -4,15 +4,57 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
 )
 
+type MuseSettings struct {
+	Enabled bool   `yaml:"enabled" json:"enabled"`
+	BaseURL string `yaml:"base_url" json:"base_url"`
+	APIKey  string `yaml:"api_key" json:"-"`
+}
+
+const defaultMuseURL = "http://127.0.0.1:18610"
+
+func (c *Config) MuseConfig() MuseSettings {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Muse
+}
+
+func (m *MuseSettings) validate() error {
+	m.BaseURL = strings.TrimRight(strings.TrimSpace(m.BaseURL), "/")
+	u, err := url.Parse(m.BaseURL)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || strings.ContainsAny(m.BaseURL, "?#") {
+		return errors.New("muse.base_url must be an absolute http(s) URL without credentials, query or fragment")
+	}
+	return nil
+}
+func (m *MuseSettings) applyEnv() error {
+	if v := os.Getenv("MUSE_ENABLED"); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("MUSE_ENABLED: %w", err)
+		}
+		m.Enabled = enabled
+	}
+	if v := os.Getenv("MUSE_BASE_URL"); v != "" {
+		m.BaseURL = v
+	}
+	if v := os.Getenv("MUSE_API_KEY"); v != "" {
+		m.APIKey = v
+	}
+	return m.validate()
+}
+
 type Config struct {
+	Muse           MuseSettings    `yaml:"muse" json:"muse"`
 	APIKey         string          `yaml:"api-key" json:"-"`
 	DatabaseURL    string          `yaml:"-" json:"-"`
 	BaseURL        string          `yaml:"base_url" json:"base_url"`
@@ -28,12 +70,12 @@ type Config struct {
 	MaxUploadMB    int64           `yaml:"max_upload_mb" json:"max_upload_mb"`
 	// WebhookAllowedHosts restricts callback_url hosts: "example.com", "*.example.com", an IP or a CIDR. Empty allows any host.
 	WebhookAllowedHosts []string `yaml:"webhook_allowed_hosts" json:"webhook_allowed_hosts"`
-	Port           string          `yaml:"-" json:"-"`
-	Bind           string          `yaml:"-" json:"-"`
-	Version        string          `yaml:"-" json:"-"`
-	path           string
-	raw            map[string]any
-	mu             sync.RWMutex
+	Port                string   `yaml:"-" json:"-"`
+	Bind                string   `yaml:"-" json:"-"`
+	Version             string   `yaml:"-" json:"-"`
+	path                string
+	raw                 map[string]any
+	mu                  sync.RWMutex
 }
 
 // 未配置对外生图模型名称时使用的名称
@@ -103,6 +145,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	cfg := &Config{DefaultModel: "auto", ThinkingEffort: "auto", MaxUploadMB: 50, Port: "3000", Version: "0.0.0", path: path, raw: map[string]any{}, Account: AccountSettings{RefreshIntervalMinute: 5, AutoRemoveInvalid: true}, Image: ImageSettings{RetentionDays: 30, PollTimeoutSeconds: 300, PollIntervalSeconds: 5, PollInitialWaitSeconds: 10, AccountConcurrency: 3, AccountRetries: 2, CodexModel: "gpt-6-luna", CodexImageModel: "gpt-image-2.6", MinFreeMB: 500, Storage: ImageStorage{Mode: "local", WebDAVRootPath: "chatgpt2api/images"}}, Cache: CacheSettings{Enabled: true, TTLSeconds: 60, MaxEntries: 256, StreamCache: true, NormalizeMessages: true, DropAdjacentDuplicates: true}}
+	cfg.Muse.BaseURL = defaultMuseURL
 	if len(data) > 0 {
 		if err := yaml.Unmarshal(data, cfg); err != nil {
 			return nil, err
@@ -113,6 +156,9 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.ImageModelName == "" {
 		cfg.ImageModelName = defaultImageModelName
+	}
+	if err := cfg.Muse.applyEnv(); err != nil {
+		return nil, err
 	}
 	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
 	if cfg.DatabaseURL == "" {
@@ -165,6 +211,36 @@ func (c *Config) Public() map[string]any {
 func (c *Config) Update(values map[string]any) (map[string]any, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if incoming, exists := values["muse"]; exists {
+		fields, ok := incoming.(map[string]any)
+		if !ok {
+			return nil, errors.New("muse must be an object")
+		}
+		// Merge with the file values so environment secrets never get written to disk.
+		saved := MuseSettings{BaseURL: defaultMuseURL}
+		if raw := c.raw["muse"]; raw != nil {
+			data, err := yaml.Marshal(raw)
+			if err != nil {
+				return nil, err
+			}
+			if err = yaml.Unmarshal(data, &saved); err != nil {
+				return nil, err
+			}
+		}
+		if v, ok := fields["enabled"].(bool); ok {
+			saved.Enabled = v
+		}
+		if v, ok := fields["base_url"].(string); ok {
+			saved.BaseURL = v
+		}
+		if v, ok := fields["api_key"].(string); ok && v != "" {
+			saved.APIKey = v
+		}
+		if err := saved.validate(); err != nil {
+			return nil, err
+		}
+		values["muse"] = saved
+	}
 	image, _ := c.raw["image"].(map[string]any)
 	if image == nil {
 		image = map[string]any{}
@@ -217,12 +293,18 @@ func (c *Config) Update(values map[string]any) (map[string]any, error) {
 	if err := os.WriteFile(c.path, data, 0600); err != nil {
 		return nil, err
 	}
-	var current Config
+	// Keep loaded defaults for omitted fields. In particular, zero retention
+	// would delete completed tasks on the first list after saving Muse settings.
+	current := Config{Muse: MuseSettings{BaseURL: defaultMuseURL}, Image: c.Image, Account: c.Account, Cache: c.Cache, DefaultModel: c.DefaultModel, ThinkingEffort: c.ThinkingEffort}
 	if err := yaml.Unmarshal(data, &current); err != nil {
 		return nil, err
 	}
 	c.Proxy, c.BaseURL, c.SystemPrompt, c.DefaultModel, c.ThinkingEffort, c.Account, c.Image, c.ProxyRuntime, c.Cache = current.Proxy, current.BaseURL, current.SystemPrompt, current.DefaultModel, current.ThinkingEffort, current.Account, current.Image, current.ProxyRuntime, current.Cache
 	c.ImageModelName = current.ImageModelName
+	if err := current.Muse.applyEnv(); err != nil {
+		return nil, err
+	}
+	c.Muse = current.Muse
 	c.WebhookAllowedHosts = current.WebhookAllowedHosts
 	if current.MaxUploadMB > 0 {
 		c.MaxUploadMB = current.MaxUploadMB
@@ -251,6 +333,7 @@ func (c *Config) publicLocked() map[string]any {
 	result["refresh_account_interval_minute"] = c.Account.RefreshIntervalMinute
 	result["auto_remove_invalid_accounts"] = c.Account.AutoRemoveInvalid
 	result["remove_conversation_after_result"] = c.Account.RemoveConversation
+	result["muse"] = map[string]any{"enabled": c.Muse.Enabled, "base_url": c.Muse.BaseURL, "api_key_set": c.Muse.APIKey != ""}
 	result["webhook_allowed_hosts"] = append([]string{}, c.WebhookAllowedHosts...)
 	storage := map[string]any{}
 	data, _ := yaml.Marshal(c.Image.Storage)
@@ -261,6 +344,7 @@ func (c *Config) publicLocked() map[string]any {
 	maskSecrets(result)
 	return result
 }
+
 // cleanHosts trims webhook allowlist entries and drops blank lines.
 func cleanHosts(value any) []string {
 	items, _ := value.([]any)

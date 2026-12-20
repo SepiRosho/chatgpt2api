@@ -35,10 +35,13 @@
     },
     {
       "name": "Tasks",
-      "description": "Asynchronous image tasks created by the panel's Studio."
+      "description": "Image and video jobs submitted by this key."
     },
     {
       "name": "System"
+    },
+    {
+      "name": "Videos"
     }
   ],
   "paths": {
@@ -85,7 +88,7 @@
           "Chat"
         ],
         "summary": "Chat completions",
-        "description": "OpenAI Chat Completions compatible. Use an image model (e.g. `gpt-image-2.6`) to generate images; web search is triggered by `tools` or `web_search_options`. This is not a general-purpose chat proxy: function calling and other advanced options may be ignored.",
+        "description": "OpenAI Chat Completions compatible. Use an image model (e.g. `gpt-image-2.6`) to generate images; web search is triggered by `tools` or `web_search_options`. This is not a general-purpose chat proxy: function calling and other advanced options may be ignored. Muse models such as muse-spark are forwarded to Muse, including SSE streams. Disabled Muse returns 400 muse_disabled. Pinning a Muse account returns 400 account_pin_unsupported.",
         "operationId": "createChatCompletion",
         "requestBody": {
           "required": true,
@@ -145,7 +148,7 @@
           "Chat"
         ],
         "summary": "Responses",
-        "description": "OpenAI Responses API compatible for text, web search (`web_search` tool) and image generation (`image_generation` tool). Not a full Responses API proxy.",
+        "description": "OpenAI Responses API compatible for text, web search (`web_search` tool) and image generation (`image_generation` tool). Not a full Responses API proxy. Muse models such as muse-spark are forwarded to Muse, including SSE streams. Disabled Muse returns 400 muse_disabled. Pinning a Muse account returns 400 account_pin_unsupported.",
         "operationId": "createResponse",
         "requestBody": {
           "required": true,
@@ -205,7 +208,7 @@
           "Chat"
         ],
         "summary": "Messages (Anthropic-compatible)",
-        "description": "Anthropic Messages API compatible endpoint backed by ChatGPT models, for clients that speak that protocol. Accepts the key as `x-api-key` as well as a Bearer token.",
+        "description": "Anthropic Messages API compatible endpoint backed by ChatGPT models, for clients that speak that protocol. Accepts the key as `x-api-key` as well as a Bearer token. Muse models such as muse-spark are forwarded to Muse, including SSE streams. Disabled Muse returns 400 muse_disabled. Pinning a Muse account returns 400 account_pin_unsupported.",
         "operationId": "createMessage",
         "requestBody": {
           "required": true,
@@ -422,7 +425,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Muse image models such as muse-image use the same task, callback and quota controls. Disabled Muse returns 400 muse_disabled. Pinning a Muse account returns 400 account_pin_unsupported."
       }
     },
     "/v1/images/edits": {
@@ -431,7 +435,7 @@
           "Images"
         ],
         "summary": "Edit images",
-        "description": "Upload reference images as multipart form data, or pass image URLs in JSON.",
+        "description": "Upload reference images as multipart form data, or pass image URLs in JSON. Muse image models such as muse-image use the same task, callback and quota controls. Disabled Muse returns 400 muse_disabled. Pinning a Muse account returns 400 account_pin_unsupported.",
         "operationId": "createImageEdit",
         "requestBody": {
           "required": true,
@@ -733,7 +737,7 @@
           "Tasks"
         ],
         "summary": "Task status",
-        "description": "Status and results of image tasks belonging to the calling key, newest first (up to 500 when `ids` is omitted). Includes tasks created by /v1/images calls, so a result can be recovered after a dropped connection.",
+        "description": "Status and results of image and video tasks belonging to the calling key, newest first (up to 500 when `ids` is omitted). Includes tasks created by /v1/images calls, so a result can be recovered after a dropped connection.",
         "operationId": "listTasks",
         "parameters": [
           {
@@ -743,7 +747,7 @@
             "description": "Comma-separated task types.",
             "schema": {
               "type": "string",
-              "example": "image_generation,image_edit"
+              "example": "image_generation,image_edit,video_generation"
             }
           },
           {
@@ -838,6 +842,379 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/v1/videos": {
+      "post": {
+        "tags": [
+          "Videos"
+        ],
+        "summary": "Queue a Muse video",
+        "operationId": "createVideo",
+        "description": "Returns immediately. Counts toward concurrent jobs and is excluded from daily image usage. Poll using the returned id.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Queued video task.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedVideo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, muse_disabled or account_pin_unsupported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Concurrency limit reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "callbacks": {
+          "taskFinished": {
+            "{$request.body#/callback_url}": {
+              "post": {
+                "summary": "Task finished",
+                "description": "Sent once the task succeeds or fails. Verify `X-ChatGPT2API-Signature` = `sha256=` + hex(HMAC-SHA256(key, timestamp + \".\" + raw body)), where key is the API key used for the original request and timestamp is `X-ChatGPT2API-Timestamp`. Respond 2xx within 15 s; otherwise it is retried after 5 s, 30 s and 2 min. The outcome is stored in the task's `callback_status`. The server can restrict callback hosts (Settings → API & webhooks) and never follows redirects.",
+                "parameters": [
+                  {
+                    "name": "X-ChatGPT2API-Event",
+                    "in": "header",
+                    "schema": {
+                      "type": "string",
+                      "enum": [
+                        "video.task.succeeded",
+                        "video.task.failed"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Task-Id",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer"
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Timestamp",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer"
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Signature",
+                    "in": "header",
+                    "schema": {
+                      "type": "string",
+                      "example": "sha256=b8569b78..."
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Delivery-Attempt",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4
+                    }
+                  }
+                ],
+                "requestBody": {
+                  "content": {
+                    "application/json": {
+                      "schema": {
+                        "$ref": "#/components/schemas/WebhookPayload"
+                      }
+                    }
+                  }
+                },
+                "responses": {
+                  "2XX": {
+                    "description": "Delivery acknowledged."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/videos/generations": {
+      "post": {
+        "tags": [
+          "Videos"
+        ],
+        "summary": "Queue a Muse video",
+        "operationId": "generateVideo",
+        "description": "Returns immediately. Counts toward concurrent jobs and is excluded from daily image usage. Poll using the returned id.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VideoRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Queued video task.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedVideo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, muse_disabled or account_pin_unsupported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Concurrency limit reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "callbacks": {
+          "taskFinished": {
+            "{$request.body#/callback_url}": {
+              "post": {
+                "summary": "Task finished",
+                "description": "Sent once the task succeeds or fails. Verify `X-ChatGPT2API-Signature` = `sha256=` + hex(HMAC-SHA256(key, timestamp + \".\" + raw body)), where key is the API key used for the original request and timestamp is `X-ChatGPT2API-Timestamp`. Respond 2xx within 15 s; otherwise it is retried after 5 s, 30 s and 2 min. The outcome is stored in the task's `callback_status`. The server can restrict callback hosts (Settings → API & webhooks) and never follows redirects.",
+                "parameters": [
+                  {
+                    "name": "X-ChatGPT2API-Event",
+                    "in": "header",
+                    "schema": {
+                      "type": "string",
+                      "enum": [
+                        "video.task.succeeded",
+                        "video.task.failed"
+                      ]
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Task-Id",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer"
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Timestamp",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer"
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Signature",
+                    "in": "header",
+                    "schema": {
+                      "type": "string",
+                      "example": "sha256=b8569b78..."
+                    }
+                  },
+                  {
+                    "name": "X-ChatGPT2API-Delivery-Attempt",
+                    "in": "header",
+                    "schema": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 4
+                    }
+                  }
+                ],
+                "requestBody": {
+                  "content": {
+                    "application/json": {
+                      "schema": {
+                        "$ref": "#/components/schemas/WebhookPayload"
+                      }
+                    }
+                  }
+                },
+                "responses": {
+                  "2XX": {
+                    "description": "Delivery acknowledged."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/videos/{id}": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "summary": "Get video status",
+        "operationId": "getVideo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Video task owned by this key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Video"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, muse_disabled or account_pin_unsupported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or foreign video ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/videos/{id}/content": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "summary": "Download completed video",
+        "operationId": "downloadVideo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MP4 file.",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request, muse_disabled or account_pin_unsupported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or foreign video ID. Returns video_not_ready before completion.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -966,7 +1343,20 @@
               },
               {
                 "type": "object",
-                "additionalProperties": true
+                "additionalProperties": true,
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "examples": [
+                      "muse_disabled",
+                      "account_pin_unsupported",
+                      "video_not_ready"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
               }
             ]
           }
@@ -1527,7 +1917,8 @@
             "type": "string",
             "enum": [
               "image_generation",
-              "image_edit"
+              "image_edit",
+              "video_generation"
             ]
           },
           "status": {
@@ -1630,7 +2021,9 @@
             "type": "string",
             "enum": [
               "image.task.succeeded",
-              "image.task.failed"
+              "image.task.failed",
+              "video.task.succeeded",
+              "video.task.failed"
             ]
           },
           "task": {
@@ -1742,6 +2135,223 @@
                 }
               }
             }
+          },
+          "muse": {
+            "type": "object",
+            "properties": {
+              "reachable": {
+                "type": "boolean"
+              },
+              "error": {
+                "type": "string"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "counts": {
+                "type": "object",
+                "properties": {
+                  "active": {
+                    "type": "integer"
+                  },
+                  "cooling_down": {
+                    "type": "integer"
+                  },
+                  "invalid": {
+                    "type": "integer"
+                  },
+                  "disabled": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "accounts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "active",
+                        "cooling_down",
+                        "invalid",
+                        "disabled"
+                      ]
+                    },
+                    "video_24h_count": {
+                      "type": "integer"
+                    },
+                    "video_cooldown_until": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "Admin only."
+                    },
+                    "note": {
+                      "type": "string",
+                      "description": "Admin only."
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Present when Muse is enabled. Only reachable and error are returned on failure."
+          }
+        }
+      },
+      "VideoRequest": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "default": "muse-video-2.0"
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30
+          },
+          "video_mode": {
+            "enum": [
+              "edit",
+              "extend",
+              null
+            ]
+          },
+          "size": {
+            "type": "string"
+          },
+          "aspect_ratio": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string"
+          },
+          "timeout": {
+            "type": "number",
+            "default": 900,
+            "exclusiveMinimum": 0
+          },
+          "image": {},
+          "images": {
+            "type": "array",
+            "items": {}
+          },
+          "videos": {
+            "type": "array",
+            "items": {}
+          },
+          "audios": {
+            "type": "array",
+            "items": {}
+          },
+          "image_url": {
+            "type": "string"
+          },
+          "reference_image": {},
+          "extra": {},
+          "callback_url": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "prompt"
+        ]
+      },
+      "Video": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "const": "video"
+          },
+          "model": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "in_progress",
+              "completed",
+              "failed"
+            ]
+          },
+          "progress": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "created_at": {
+            "type": "integer"
+          },
+          "completed_at": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "local_path": {
+            "type": "string",
+            "description": "Absolute path for keys with local_paths enabled."
+          }
+        }
+      },
+      "QueuedVideo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "task_id": {
+            "type": "integer"
+          },
+          "object": {
+            "const": "video"
+          },
+          "model": {
+            "type": "string"
+          },
+          "status": {
+            "const": "queued"
+          },
+          "progress": {
+            "const": 0
+          },
+          "created_at": {
+            "type": "integer"
           }
         }
       }

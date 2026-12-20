@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/basketikun/chatgpt2api/internal/config"
+	"github.com/basketikun/chatgpt2api/internal/muse"
 	"github.com/basketikun/chatgpt2api/internal/protocol"
 	"github.com/basketikun/chatgpt2api/internal/repository"
 	chatgpt "github.com/basketikun/chatgpt2api/internal/upstream"
@@ -29,6 +30,7 @@ import (
 )
 
 type AIService struct {
+	Muse     *muse.Client
 	accounts *AccountService
 	catalog  *CatalogService
 	images   *ImageService
@@ -48,6 +50,7 @@ type ImageRequest struct {
 	Model          string
 	Count          int
 	Size           string
+	AspectRatio    string
 	Quality        string
 	ResponseFormat string
 	BaseURL        string
@@ -88,7 +91,11 @@ type ImageError struct {
 func (e *ImageError) Error() string { return e.Err.Error() }
 
 func NewAIService(accounts *AccountService, catalog *CatalogService, images *ImageService, logs *LogService, proxy *ProxyService, config *config.Config) *AIService {
-	return &AIService{accounts: accounts, catalog: catalog, images: images, logs: logs, proxy: proxy, config: config, cache: map[string]cachedProtocol{}}
+	client := muse.NewClient(config)
+	if catalog != nil {
+		client = catalog.Muse
+	}
+	return &AIService{Muse: client, accounts: accounts, catalog: catalog, images: images, logs: logs, proxy: proxy, config: config, cache: map[string]cachedProtocol{}}
 }
 
 func (s *AIService) Text(ctx context.Context, modelName string, messages []map[string]any, effort string, search bool, delta func(string) error, callLog *CallLog) (string, error) {
@@ -521,6 +528,9 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 		request.BaseURL = s.config.BaseURL
 	}
 	request.Images = applyMasks(request.Images, request.Masks)
+	if s.Muse.IsImageModel(request.Model) {
+		return s.museImages(ctx, request, callLog)
+	}
 	results := make([]ImageResult, request.Count)
 	errs := make(chan error, request.Count)
 	var wait sync.WaitGroup
@@ -592,7 +602,9 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 	return results, nil
 }
 
-func (s *AIService) IsImageModel(model string) bool { return model == s.config.ImageModelName }
+func (s *AIService) IsImageModel(model string) bool {
+	return model == s.config.ImageModelName || s.Muse.IsImageModel(model)
+}
 
 func newImageError(err error) *ImageError {
 	var imageErr *ImageError

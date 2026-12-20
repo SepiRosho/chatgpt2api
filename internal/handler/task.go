@@ -59,7 +59,7 @@ func (h *TaskHandler) imageGeneration(c *gin.Context) {
 	if body.Quality == "" {
 		body.Quality = "auto"
 	}
-	if !pinAccountID(c, h.service.ResolveAccountPin, body.AccountID) {
+	if !imagePin(c, h.service, body.Model, body.AccountID) {
 		return
 	}
 	if err := service.ValidateCallbackURL(body.CallbackURL); err != nil {
@@ -79,7 +79,7 @@ func (h *TaskHandler) imageEdit(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, errors.New("image file or image_url is required"))
 		return
 	}
-	if !pinAccountID(c, h.service.ResolveAccountPin, request.AccountID) {
+	if !imagePin(c, h.service, request.Model, request.AccountID) {
 		return
 	}
 	request.ResponseFormat = "url"

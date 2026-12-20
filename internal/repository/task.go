@@ -36,10 +36,10 @@ type Task struct {
 	UpdatedAt      time.Time `gorm:"not null;index"`
 	StartedAt      *time.Time
 	EndedAt        *time.Time
-	CallbackURL    string       `gorm:"type:text;not null;default:''"`
-	CallbackStatus string       `gorm:"type:text;not null;default:''"`
+	CallbackURL    string `gorm:"type:text;not null;default:''"`
+	CallbackStatus string `gorm:"type:text;not null;default:''"`
 	// IdempotencyKey is the caller's Idempotency-Key header; NULL when none was sent.
-	IdempotencyKey *string `gorm:"size:255;index"`
+	IdempotencyKey *string      `gorm:"size:255;index"`
 	Results        []TaskResult `gorm:"foreignKey:TaskID;constraint:OnDelete:CASCADE"`
 }
 
@@ -123,7 +123,7 @@ func (r *Repository) ReleaseIdempotencyKey(ctx context.Context, id int64) error 
 // excluding failed tasks (failures don't use up a daily quota).
 func (r *Repository) ImagesRequestedSince(ctx context.Context, ownerID string, since time.Time) (int64, error) {
 	var total int64
-	err := r.db.WithContext(ctx).Model(&Task{}).Select("COALESCE(SUM(output_count), 0)").Where("owner_id = ? AND created_at >= ? AND status IN ?", ownerID, since, []string{"queued", "running", "success"}).Scan(&total).Error
+	err := r.db.WithContext(ctx).Model(&Task{}).Select("COALESCE(SUM(output_count), 0)").Where("owner_id = ? AND created_at >= ? AND type <> 'video_generation' AND status IN ?", ownerID, since, []string{"queued", "running", "success"}).Scan(&total).Error
 	return total, err
 }
 
@@ -170,7 +170,7 @@ type TaskResult struct {
 	Type          string `gorm:"size:16;not null"`
 	Name          string `gorm:"size:255;not null"`
 	URL           string `gorm:"type:text;not null"`
-	Path          string `gorm:"type:text;not null;default:''"` // image path relative to data/images, used for local_path
+	Path          string `gorm:"type:text;not null;default:''"` // path relative to the media root, used for local_path
 	RevisedPrompt string `gorm:"type:text;not null"`
 	ContentType   string `gorm:"size:128;not null"`
 	Size          int64  `gorm:"not null;default:0"`

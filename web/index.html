@@ -1231,6 +1231,101 @@
     </div>
   </template>
 
+  <template id="page-muse">
+    <div class="page" x-data="muse">
+      <div class="page-head">
+        <h1 class="title-page">Muse 号池</h1>
+        <div class="row">
+          <span class="badge badge-sm badge-soft" :class="status.reachable ? 'badge-success' : (status.enabled ? 'badge-error' : '')" x-show="!loading" x-text="statusLabel"></span>
+          <button type="button" class="btn btn-sm btn-ghost btn-square tooltip tooltip-bottom" data-tip="刷新" aria-label="刷新" :disabled="busy !== ''" @click="load()"><ui-icon name="refresh-cw" class="icon-sm"></ui-icon></button>
+          <button type="button" class="btn btn-sm" x-show="status.reachable && items.length" :disabled="busy !== ''" @click="keepaliveAll()"><span class="loading loading-spinner loading-xs" x-show="busy === 'keepalive'"></span><ui-icon name="clock-3" class="icon-sm" x-show="busy !== 'keepalive'"></ui-icon>全部保活</button>
+          <button type="button" class="btn btn-sm btn-primary" x-show="status.reachable" @click="openAdd()"><ui-icon name="plus" class="icon-sm"></ui-icon>添加账号</button>
+        </div>
+      </div>
+
+      <section class="panel" x-show="!loading && !status.reachable" x-cloak>
+        <div class="empty">
+          <ui-icon name="plug-zap"></ui-icon>
+          <span class="text-strong" x-text="status.enabled ? '无法连接 Muse 服务' : 'Muse 尚未启用'"></span>
+          <span class="text-muted text-sm" x-show="status.error" x-text="status.error" data-no-i18n></span>
+          <span class="text-muted text-sm">在服务器上运行 install-muse.sh 安装 Muse 服务，然后在「设置 → Muse」中启用并填写地址与密钥。</span>
+          <a class="btn btn-sm" href="/settings">前往设置</a>
+        </div>
+      </section>
+
+      <div class="stats-row" x-show="status.reachable" x-cloak>
+        <template x-for="stat in stats" :key="stat.key">
+          <div class="chip"><span class="text-muted" x-text="stat.label"></span><span class="num text-strong" x-text="stat.value"></span></div>
+        </template>
+      </div>
+
+      <section class="panel panel-flush" x-show="status.reachable" x-cloak>
+        <div class="table-wrap">
+          <table class="table table-sm">
+            <thead>
+              <tr><th>名称</th><th>状态</th><th>说明</th><th>会话到期</th><th>24h 视频</th><th>额度</th><th>账号代理</th><th>启用</th><th class="col-actions">操作</th></tr>
+            </thead>
+            <tbody>
+              <template x-for="item in items" :key="item.id">
+                <tr>
+                  <td>
+                    <div class="text-strong" x-text="item.label || '—'"></div>
+                    <div class="text-xs text-subtle mono copyable" title="点击复制" x-text="item.id" @click="$copy(item.id)"></div>
+                  </td>
+                  <td class="nowrap"><span class="badge badge-sm badge-soft" :class="stateClass(item)" x-text="stateLabel(item)"></span></td>
+                  <td class="text-muted text-sm muse-note" :title="item.note || ''" x-text="item.note || '—'"></td>
+                  <td class="num text-muted nowrap" x-text="item.expires_at ? $time(item.expires_at * 1000) : '—'"></td>
+                  <td class="nowrap">
+                    <div class="num" x-text="item.video_24h_count ?? 0"></div>
+                    <div class="text-xs text-warning" x-show="item.video_cooldown_until" x-text="'冷却至 ' + $time((item.video_cooldown_until || 0) * 1000)"></div>
+                  </td>
+                  <td class="text-sm nowrap" x-text="quotaText(item)"></td>
+                  <td class="text-sm mono" :title="item.proxy?.server || ''" x-text="item.proxy?.server ? proxyHost(item.proxy.server) : '—'"></td>
+                  <td><input type="checkbox" class="toggle toggle-sm" :checked="item.enabled !== false" :aria-label="item.enabled !== false ? '禁用' : '启用'" @change="patch(item, { enabled: $event.target.checked })"></td>
+                  <td class="col-actions nowrap">
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="测试会话" aria-label="测试会话" :disabled="busy !== ''" @click="run(item, 'test')"><span class="loading loading-spinner loading-xs" x-show="busy === item.id + ':test'"></span><ui-icon name="activity" class="icon-sm" x-show="busy !== item.id + ':test'"></ui-icon></button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="查询额度" aria-label="查询额度" :disabled="busy !== ''" @click="run(item, 'quota')"><span class="loading loading-spinner loading-xs" x-show="busy === item.id + ':quota'"></span><ui-icon name="gauge" class="icon-sm" x-show="busy !== item.id + ':quota'"></ui-icon></button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="解除视频冷却" aria-label="解除视频冷却" x-show="item.video_cooldown_until" :disabled="busy !== ''" @click="run(item, 'clear-cooldown')"><ui-icon name="rotate-ccw" class="icon-sm"></ui-icon></button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="编辑" aria-label="编辑" @click="openEdit(item)"><ui-icon name="pencil" class="icon-sm"></ui-icon></button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip text-danger" data-tip="删除" aria-label="删除" @click="remove(item)"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <div class="empty" x-show="!items.length"><ui-icon name="sparkles"></ui-icon><span>还没有 Muse 账号，点击「添加账号」导入浏览器 Cookie。</span></div>
+      </section>
+      <div class="center-fill" x-show="loading"><span class="loading loading-spinner loading-sm"></span></div>
+
+      <dialog class="modal" x-effect="form.open ? $el.showModal() : $el.close()" @close="form.open = false">
+        <form class="modal-box vstack" @submit.prevent="save()">
+          <h3 class="modal-title" x-text="form.id ? '编辑 Muse 账号' : '添加 Muse 账号'"></h3>
+          <div class="field">
+            <label class="field-label" for="muse-label">名称</label>
+            <input id="muse-label" class="input input-sm" x-model="form.label" placeholder="用于区分账号，例如邮箱">
+          </div>
+          <div class="field">
+            <label class="field-label" for="muse-cookie"><span x-text="form.id ? '更新 Cookie（可选）' : 'Cookie'"></span><span class="tooltip tooltip-right field-help" data-tip="在已登录 muse.ai 的浏览器中复制请求头里的 Cookie（整行粘贴即可），需包含 hatch_sess 等登录 Cookie。也可以粘贴 JSON 格式的 Cookie 导出。"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
+            <textarea id="muse-cookie" class="textarea textarea-sm mono" rows="4" x-model="form.cookie" placeholder="hatch_sess=...; hatch_vml=...; ..."></textarea>
+          </div>
+          <div class="field">
+            <label class="field-label" for="muse-proxy">代理（可选）</label>
+            <input id="muse-proxy" class="input input-sm mono" x-model="form.proxy" placeholder="http://user:pass@host:port 或 socks5://host:port">
+            <span class="field-hint text-xs text-muted" x-show="form.id && form.hadProxy">清空即为不使用代理；更换服务器或用户名时需重新填写密码。</span>
+          </div>
+          <span class="field-error" x-show="form.error" x-text="form.error" data-no-i18n></span>
+          <div class="alert alert-warning text-sm" x-show="form.warning" x-text="form.warning" data-no-i18n></div>
+          <div class="modal-action">
+            <button type="button" class="btn btn-sm" @click="form.open = false">取消</button>
+            <button type="submit" class="btn btn-sm btn-primary" :disabled="(!form.id && !form.cookie.trim()) || form.saving"><span class="loading loading-spinner loading-xs" x-show="form.saving"></span>保存</button>
+          </div>
+        </form>
+        <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
+      </dialog>
+    </div>
+  </template>
+
   <template id="page-gallery">
     <div class="page" x-data="gallery">
       <div class="page-head">
@@ -1677,6 +1772,37 @@
                 <div class="setting-text"><div class="setting-name">允许的回调地址</div><p class="setting-desc">callback_url 只能指向这些主机，每行一个：example.com、*.example.com（仅子域名）、IP 或 CIDR（如 10.0.0.0/8）。按地址中的主机名匹配，不解析域名。留空表示不限制。</p></div>
                 <textarea class="textarea textarea-sm mono" rows="5" :value="webhookHosts" @input="setWebhookHosts($event.target.value)" placeholder="hooks.example.com&#10;127.0.0.1"></textarea>
               </div>
+            </div>
+
+            <!-- Muse -->
+            <div x-show="tab === 'muse'">
+              <template x-if="config.muse">
+                <div>
+                  <div role="alert" class="alert alert-soft alert-info settings-alert">
+                    <ui-icon name="info"></ui-icon>
+                    <span>Muse 由单独运行的 muse2api 服务提供（在服务器上运行 install-muse.sh 安装，会自动填好这里的设置）。启用后，muse- 开头的模型会转发给它，账号在「Muse 号池」页面管理。</span>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-text"><div class="setting-name">启用 Muse</div><p class="setting-desc">关闭后 muse- 模型的请求会直接返回错误。</p></div>
+                    <div class="tabs tabs-box tabs-sm segmented"><template x-for="[value, label] in onOff"><button type="button" class="tab" :class="{ 'tab-active': config.muse.enabled === value }" @click="config.muse.enabled = value" x-text="label"></button></template></div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-text"><div class="setting-name">服务地址</div><p class="setting-desc">muse2api 的地址，默认只在本机监听。</p></div>
+                    <input class="input input-sm mono" x-model="config.muse.base_url" placeholder="http://127.0.0.1:18610">
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-text"><div class="setting-name">服务密钥</div><p class="setting-desc">muse2api 的 MUSE2API_KEY（m2a_ 开头），可用 install-muse.sh status 查看。</p></div>
+                    <input type="password" class="input input-sm mono" autocomplete="new-password" x-model="config.muse.api_key" :placeholder="config.muse.api_key_set ? '已设置，留空则保持不变' : 'm2a_...'">
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-text"><div class="setting-name">连接检查</div><p class="setting-desc">使用已保存的设置连接 Muse 服务并读取账号数。</p></div>
+                    <div class="vstack vstack-xs">
+                      <button type="button" class="btn btn-sm" :disabled="busy !== '' || dirty" @click="checkMuse()"><span class="loading loading-spinner loading-xs" x-show="busy === 'muse-check'"></span>检查连接</button>
+                      <span class="text-xs" :class="results.muse?.ok ? 'text-success' : 'text-danger'" x-show="results.muse" x-text="results.muse?.text" data-no-i18n></span>
+                    </div>
+                  </div>
+                </div>
+              </template>
             </div>
 
             <!-- 网络代理 -->

@@ -36,7 +36,9 @@ func NewAIHandler(ai *service.AIService, logs *service.LogService, uploads *serv
 
 // imageKeepAlive is how often a streaming image request sends an SSE comment while waiting.
 var imageKeepAlive = 10 * time.Second
+
 func (h *AIHandler) RegisterRoutes(router *gin.RouterGroup) {
+	h.registerVideos(router)
 	router.POST("/images/generations", h.images)
 	router.POST("/images/edits", h.images)
 	router.POST("/chat/completions", h.chat)
@@ -48,6 +50,9 @@ func (h *AIHandler) chat(c *gin.Context) {
 	var body map[string]any
 	if err := c.ShouldBindJSON(&body); err != nil {
 		writeError(c, http.StatusBadRequest, err)
+		return
+	}
+	if h.museText(c, body) {
 		return
 	}
 	if !pinAccountID(c, h.service.ResolveAccountPin, body["account_id"]) {
@@ -231,6 +236,9 @@ func (h *AIHandler) responses(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
+	if h.museText(c, body) {
+		return
+	}
 	if !pinAccountID(c, h.service.ResolveAccountPin, body["account_id"]) {
 		return
 	}
@@ -407,6 +415,9 @@ func (h *AIHandler) messages(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
+	if h.museText(c, body) {
+		return
+	}
 	if !pinAccountID(c, h.service.ResolveAccountPin, body["account_id"]) {
 		return
 	}
@@ -505,7 +516,7 @@ func (h *AIHandler) images(c *gin.Context) {
 	if strings.HasSuffix(c.Request.URL.Path, "/edits") {
 		kind, summary = "image_edit", "图生图"
 	}
-	if !pinAccountID(c, h.service.ResolveAccountPin, request.AccountID) {
+	if !imagePin(c, h.tasks, request.Model, request.AccountID) {
 		return
 	}
 	caller := identity(c)
@@ -609,6 +620,7 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 			return result, err
 		}
 		result.Prompt, result.Model, result.Size, result.Quality, result.ResponseFormat = c.PostForm("prompt"), c.DefaultPostForm("model", result.Model), c.PostForm("size"), c.DefaultPostForm("quality", result.Quality), c.DefaultPostForm("response_format", result.ResponseFormat)
+		result.AspectRatio = c.PostForm("aspect_ratio")
 		count, err := strconv.Atoi(c.DefaultPostForm("n", "1"))
 		if err != nil {
 			return result, errors.New("n must be an integer")
@@ -735,6 +747,7 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 	}
 	result.Stream, _ = body["stream"].(bool)
 	result.Async = flagValue(body["async"])
+	result.AspectRatio, _ = body["aspect_ratio"].(string)
 	result.AccountID = body["account_id"]
 	callbackURL, _ := body["callback_url"].(string)
 	webhookURL, _ := body["webhook_url"].(string)
