@@ -3143,6 +3143,15 @@ const docs = [
   -d '{"model":"gpt-6-mini","input":"搜索 ChatGPT 最新动态","tools":[{"type":"web_search"}]}'`,
   },
   {
+    title: "Messages（Anthropic 兼容）", method: "POST", path: "/v1/messages",
+    input: [["x-api-key", "header", "可替代 Authorization: Bearer，便于 Anthropic 客户端直接接入。"], ["model", "string", "模型名，例如 gpt-6-mini。"], ["messages", "array", "Anthropic 格式消息数组，content 可为文本或内容块。"], ["system", "string | array", "可选，系统提示。"], ["max_tokens", "number", "可选，按 Anthropic 协议传入。"], ["stream", "boolean", "可选，以 Anthropic 事件流返回。"], ["account_id", "number", "可选，号池账号编号（见 GET /api/pool/status），请求只走这个账号、不轮换；也可用请求头 X-Account-Id。密钥只能指定其订阅等级允许的账号。"]],
+    output: [["id", "string", "消息 ID。"], ["content", "array", "Anthropic 格式内容块，文本在 type 为 text 的块中。"], ["stop_reason", "string", "结束原因。"], ["usage", "object", "可选，token 使用信息。"]],
+    example: (base, key) => `curl ${base}/v1/messages \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: ${key}" \\
+  -d '{"model":"gpt-6-mini","max_tokens":1024,"messages":[{"role":"user","content":"Hello"}]}'`,
+  },
+  {
     title: "图片生成", method: "POST", path: "/v1/images/generations",
     input: [["prompt", "string", "图片生成提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["response_format", "string", "可选，默认 b64_json。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"], ["Idempotency-Key", "header", "可选，重试时带上相同的值：24 小时内返回原任务而不重复生成；同一个值用于不同请求返回 409。"], ["account_id", "number", "可选，号池账号编号（见 GET /api/pool/status），请求只走这个账号、不轮换；也可用请求头 X-Account-Id。密钥只能指定其订阅等级允许的账号。"]],
     output: [["data", "array", "图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"], ["429", "error", "超出密钥限额：code 为 daily_image_limit_exceeded、concurrency_limit_exceeded 或 too_many_active_tasks。"]],
@@ -3163,7 +3172,7 @@ const docs = [
   },
   {
     title: "语音合成", method: "POST", path: "/v1/audio/speech",
-    input: [["input", "string", "要合成的文本，必填。"], ["voice", "string", "可选，官网音色 juniper/maple/cove/breeze/orbit/glimmer/ember/fathom/vale，也兼容 alloy/ash/coral 等 OpenAI 音色名。"], ["response_format", "string", "可选，音频格式，默认 mp3。"], ["model", "string", "可选，仅回显用途。"]],
+    input: [["input", "string", "要合成的文本，必填。"], ["voice", "string", "可选，官网音色 juniper/maple/cove/breeze/orbit/glimmer/ember/fathom/vale，也兼容 alloy/ash/coral 等 OpenAI 音色名。"], ["response_format", "string", "可选，音频格式，默认 mp3。"], ["model", "string", "可选，仅回显用途。"], ["X-Account-Id", "header", "可选，号池账号编号（见 GET /api/pool/status），只用这个账号；也可用 ?account_id=。密钥只能指定其订阅等级允许的账号。"]],
     output: [["binary", "audio", "音频二进制内容，Content-Type 形如 audio/mpeg。"], ["error", "object", "失败时返回 { detail: { error } }。"]],
     example: (base, key) => `curl ${base}/v1/audio/speech \\
   -H "Authorization: Bearer ${key}" \\
@@ -3173,7 +3182,7 @@ const docs = [
   },
   {
     title: "语音转写", method: "POST", path: "/v1/audio/transcriptions",
-    input: [["file", "file", "音频文件，必填，multipart 上传。"], ["response_format", "string", "可选，传 text 时返回纯文本。"], ["model", "string", "可选，仅回显用途。"]],
+    input: [["file", "file", "音频文件，必填，multipart 上传。"], ["response_format", "string", "可选，传 text 时返回纯文本。"], ["model", "string", "可选，仅回显用途。"], ["X-Account-Id", "header", "可选，号池账号编号（见 GET /api/pool/status），只用这个账号；也可用 ?account_id=。密钥只能指定其订阅等级允许的账号。"]],
     output: [["text", "string", "转写出的文本内容。"]],
     example: (base, key) => `curl ${base}/v1/audio/transcriptions \\
   -H "Authorization: Bearer ${key}" \\
