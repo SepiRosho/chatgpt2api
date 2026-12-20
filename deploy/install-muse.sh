@@ -112,6 +112,7 @@ link_chatgpt2api() {  # point chatgpt2api at the sidecar (Settings > Muse can ch
     [ -f "$CHATGPT2API_ENV" ] || { say "chatgpt2api not found at /opt/chatgpt2api; enter the key in its Settings > Muse"; return; }
     sed -i '/^MUSE_ENABLED=/d;/^MUSE_BASE_URL=/d;/^MUSE_API_KEY=/d' "$CHATGPT2API_ENV"
     printf 'MUSE_ENABLED=true\nMUSE_BASE_URL=http://127.0.0.1:%s\nMUSE_API_KEY=%s\n' "$PORT" "$key" >> "$CHATGPT2API_ENV"
+    chmod 600 "$CHATGPT2API_ENV"
     systemctl restart chatgpt2api 2>/dev/null && say "chatgpt2api restarted and linked to Muse" || true
 }
 
