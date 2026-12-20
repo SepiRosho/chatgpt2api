@@ -146,6 +146,9 @@ func (s *AccountService) MarkTextUsed(ctx context.Context, token string) error {
 }
 
 func (s *AccountService) TextTokenForModel(ctx context.Context, excluded map[string]bool, accountTypes map[string]bool, model string) (string, error) {
+	if email := PinnedAccount(ctx); email != "" {
+		return s.pinnedTextToken(ctx, email, excluded)
+	}
 	var types []string
 	if accountTypes != nil {
 		types = make([]string, 0, len(accountTypes))
@@ -285,6 +288,7 @@ func (s *AccountService) AcquireImageLease(ctx context.Context, routes []string,
 			NowUnix:     now.Unix(),
 			Today:       repository.ShanghaiDay(now),
 			ExcludedIDs: excludedIDs,
+			OnlyEmail:   PinnedAccount(ctx),
 		}
 		lease, acquired, err := s.repo.AcquireImageAccount(ctx, filter, concurrency)
 		if err != nil {
@@ -673,6 +677,30 @@ func (s *AccountService) withAccountBackend(ctx context.Context, token string, f
 		return repository.Account{}, err
 	}
 	return item, nil
+}
+
+// pinnedTextToken returns the pinned account's token for a text or voice call. There is no
+// rotation: once the pinned account has been tried, the call fails instead of moving on.
+func (s *AccountService) pinnedTextToken(ctx context.Context, email string, excluded map[string]bool) (string, error) {
+	item, err := s.repo.AccountByEmail(ctx, email)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", fmt.Errorf("pinned account %s is not in the pool", email)
+	}
+	if err != nil {
+		return "", err
+	}
+	if item.Status == "禁用" || item.Status == "异常" || item.AccessToken == "" {
+		return "", fmt.Errorf("pinned account %s is not usable (status %s)", email, item.Status)
+	}
+	for token := range excluded {
+		if tokenEmail(token) == email {
+			return "", fmt.Errorf("pinned account %s failed and no other account may be used", email)
+		}
+	}
+	if token, _, _ := s.refreshTokenForEmail(ctx, email, "", false, 24*time.Hour); token != "" {
+		return token, nil
+	}
+	return item.AccessToken, nil
 }
 
 func itemTokens(items []repository.Account) []string {

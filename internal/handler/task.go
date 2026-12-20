@@ -59,6 +59,9 @@ func (h *TaskHandler) imageGeneration(c *gin.Context) {
 	if body.Quality == "" {
 		body.Quality = "auto"
 	}
+	if !pinAccountID(c, h.service.ResolveAccountPin, body.AccountID) {
+		return
+	}
 	if err := service.ValidateCallbackURL(body.CallbackURL); err != nil {
 		writeError(c, http.StatusBadRequest, err)
 		return
@@ -74,6 +77,9 @@ func (h *TaskHandler) imageEdit(c *gin.Context) {
 	}
 	if len(request.Images) == 0 {
 		writeError(c, http.StatusBadRequest, errors.New("image file or image_url is required"))
+		return
+	}
+	if !pinAccountID(c, h.service.ResolveAccountPin, request.AccountID) {
 		return
 	}
 	request.ResponseFormat = "url"
@@ -108,4 +114,6 @@ type ImageGenerationRequest struct {
 	Quality   string `json:"quality"`
 	// CallbackURL receives a signed POST when the task finishes.
 	CallbackURL string `json:"callback_url"`
+	// AccountID pins the task to one pool account (see GET /api/pool/status).
+	AccountID any `json:"account_id"`
 }

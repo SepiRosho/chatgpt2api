@@ -266,6 +266,7 @@ func toAccountResponse(item repository.Account, dailyLimit int, now time.Time) A
 	todayCount := item.TodayImageCount(now)
 	todayDate := repository.ShanghaiDay(now)
 	return AccountResponse{
+		ID: item.ID,
 		AccountRequest: AccountRequest{
 			AccessToken:   item.AccessToken,
 			RefreshToken:  item.RefreshToken,
@@ -338,6 +339,8 @@ type AccountRequest struct {
 
 // AccountResponse is the account representation returned by the API.
 type AccountResponse struct {
+	// ID is the pool account ID callers pass as account_id.
+	ID int64 `json:"id"`
 	AccountRequest
 	ImageInflight       int     `json:"image_inflight"`
 	UploadInflight      int     `json:"upload_inflight"`

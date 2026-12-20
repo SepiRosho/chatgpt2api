@@ -50,6 +50,10 @@ func (h *AIHandler) chat(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
+	if !pinAccountID(c, h.service.ResolveAccountPin, body["account_id"]) {
+		return
+	}
+	delete(body, "account_id")
 	model, _ := body["model"].(string)
 	if model == "" {
 		model = "auto"
@@ -227,6 +231,10 @@ func (h *AIHandler) responses(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
+	if !pinAccountID(c, h.service.ResolveAccountPin, body["account_id"]) {
+		return
+	}
+	delete(body, "account_id")
 	model, _ := body["model"].(string)
 	if model == "" {
 		model = "auto"
@@ -399,6 +407,10 @@ func (h *AIHandler) messages(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, err)
 		return
 	}
+	if !pinAccountID(c, h.service.ResolveAccountPin, body["account_id"]) {
+		return
+	}
+	delete(body, "account_id")
 	model, _ := body["model"].(string)
 	if model == "" {
 		model = "auto"
@@ -492,6 +504,9 @@ func (h *AIHandler) images(c *gin.Context) {
 	kind, summary := "image_generation", "文生图"
 	if strings.HasSuffix(c.Request.URL.Path, "/edits") {
 		kind, summary = "image_edit", "图生图"
+	}
+	if !pinAccountID(c, h.service.ResolveAccountPin, request.AccountID) {
+		return
 	}
 	caller := identity(c)
 	options := service.TaskOptions{Endpoint: c.Request.URL.Path, Summary: summary, CallbackURL: request.CallbackURL, IdempotencyKey: idempotencyKey(c), Unlimited: !request.Async}
@@ -604,6 +619,9 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 			return result, errors.New("stream must be a boolean")
 		}
 		result.Async = flagValue(c.PostForm("async"))
+		if value := c.PostForm("account_id"); value != "" {
+			result.AccountID = value
+		}
 		result.CallbackURL = firstNonEmpty(c.PostForm("callback_url"), c.PostForm("webhook_url"))
 		if value := c.PostForm("history_id"); value != "" {
 			id, err := strconv.ParseInt(value, 10, 64)
@@ -717,6 +735,7 @@ func parseImageRequestWithResolver(c *gin.Context, resolver *localImageResolver)
 	}
 	result.Stream, _ = body["stream"].(bool)
 	result.Async = flagValue(body["async"])
+	result.AccountID = body["account_id"]
 	callbackURL, _ := body["callback_url"].(string)
 	webhookURL, _ := body["webhook_url"].(string)
 	result.CallbackURL = firstNonEmpty(callbackURL, webhookURL)

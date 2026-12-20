@@ -486,6 +486,10 @@
 
             <div class="row composer-foot">
               <div class="row row-xs row-wrap grow">
+                <ui-select variant="ghost" icon="users-round" aria-label="使用账号" x-model="account" x-show="$store.app.admin && poolAccounts.length" :disabled="loading">
+                  <option value="">自动轮换账号</option>
+                  <template x-for="item in poolAccounts" :key="item.email"><option :value="item.email" x-text="accountLabel(item)"></option></template>
+                </ui-select>
                 <div class="tabs tabs-box tabs-sm" role="tablist" aria-label="创作模式">
                   <template x-for="item in modes" :key="item.value">
                     <button type="button" role="tab" class="tab" :class="{ 'tab-active': mode === item.value }" :disabled="recording" @click="setMode(item.value)"><ui-icon :name="item.icon" class="icon-sm"></ui-icon><span x-text="item.label"></span></button>
@@ -784,6 +788,7 @@
                 <button type="button" class="btn btn-ghost btn-sm btn-square" aria-label="关闭" @click="detail = null"><ui-icon name="x" class="icon-sm"></ui-icon></button>
               </div>
               <dl class="kv" x-show="detailTab === 'info'">
+                <dt><span class="row row-xs">号池编号<span class="tooltip tooltip-right field-help" data-tip="调用接口时用 account_id 指定这个账号"><ui-icon name="info" class="icon-sm"></ui-icon></span></span></dt><dd><span class="mono copyable" x-text="detail.id" @click="$copy(String(detail.id))"></span></dd>
                 <dt>备注</dt><dd data-no-i18n x-text="detail.nickname || '—'"></dd>
                 <dt>邮箱</dt><dd x-text="detail.email || '—'"></dd>
                 <dt>用户 ID</dt><dd><span class="mono copyable" x-show="detail.user_id" x-text="detail.user_id" @click="$copy(detail.user_id)"></span><span x-show="!detail.user_id">—</span></dd>

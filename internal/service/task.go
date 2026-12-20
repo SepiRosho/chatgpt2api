@@ -72,6 +72,8 @@ type TaskOptions struct {
 	CallbackURL string
 	// IdempotencyKey makes retries of the same request return the original task.
 	IdempotencyKey string
+	// PinnedEmail runs the task on this account only (taken from the request context when empty).
+	PinnedEmail string
 	// Unlimited skips the default active-task limit (used for synchronous /v1 calls,
 	// which were never limited before they ran as tasks). Per-key limits still apply.
 	Unlimited bool
@@ -188,6 +190,9 @@ func CallbackAllowed(allowed []string, value string) error {
 func (s *TaskService) SubmitImage(ctx context.Context, identity Identity, request ImageRequest, historyID *int64, turnID *int64, kind string, options TaskOptions) (Submission, error) {
 	if request.Model == "" || request.Model == "auto" {
 		request.Model = s.config.ImageModelName
+	}
+	if options.PinnedEmail == "" {
+		options.PinnedEmail = PinnedAccount(ctx)
 	}
 	if err := CallbackAllowed(s.config.WebhookAllowedHosts, options.CallbackURL); err != nil {
 		return Submission{}, err
@@ -340,7 +345,8 @@ func (s *TaskService) ImageBase64(ctx context.Context, result ImageResult) (stri
 }
 
 func (s *TaskService) runImage(identity Identity, task repository.Task, request ImageRequest, options TaskOptions) {
-	ctx := context.Background()
+	// Detached from the request so a dropped connection doesn't cancel the job; keeps the pin.
+	ctx := WithPinnedAccount(context.Background(), options.PinnedEmail)
 	now := time.Now().UTC()
 	task.Status, task.Progress, task.StartedAt, task.UpdatedAt = "running", "", &now, now
 	s.repo.SaveTask(ctx, task)
@@ -391,6 +397,11 @@ func localRel(result ImageResult) string {
 		return ""
 	}
 	return result.Rel
+}
+
+// ResolveAccountPin lets task handlers validate a requested pool account ID.
+func (s *TaskService) ResolveAccountPin(ctx context.Context, identity Identity, id int64) (string, error) {
+	return s.ai.ResolveAccountPin(ctx, identity, id)
 }
 
 // LocalPath resolves an image path relative to data/images to an absolute path on disk,

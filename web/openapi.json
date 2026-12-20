@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "ChatGPT2API",
-    "version": "2.1.0",
+    "version": "2.2.1",
     "description": "OpenAI-compatible API for ChatGPT text, web search, image generation/editing and voice. Use any key from the panel's API Keys page (or the admin key) as a Bearer token.\n\n**Image jobs run as background tasks.** Every /v1/images request creates a task whose ID is returned in the `X-Task-Id` header (and as the first `: task_id=` line of a stream). A dropped connection does not cancel the job: fetch the result later with `GET /api/tasks?ids=<id>`, or list recent tasks with `GET /api/tasks`.\n\nThree ways to avoid long-lived connections: `async: true` (202 + poll), `callback_url` (signed webhook when done), or `stream: true` (SSE with a `: ping` comment every 10 seconds)."
   },
   "servers": [
@@ -128,7 +128,15 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountEmail"
+          },
+          {
+            "$ref": "#/components/parameters/AccountId"
+          }
+        ]
       }
     },
     "/v1/responses": {
@@ -180,7 +188,15 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountEmail"
+          },
+          {
+            "$ref": "#/components/parameters/AccountId"
+          }
+        ]
       }
     },
     "/v1/messages": {
@@ -234,7 +250,15 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountEmail"
+          },
+          {
+            "$ref": "#/components/parameters/AccountId"
+          }
+        ]
       }
     },
     "/v1/images/generations": {
@@ -323,6 +347,12 @@
               "format": "uri"
             },
             "description": "Same as the `callback_url` body field."
+          },
+          {
+            "$ref": "#/components/parameters/AccountEmail"
+          },
+          {
+            "$ref": "#/components/parameters/AccountId"
           }
         ],
         "callbacks": {
@@ -481,6 +511,12 @@
               "format": "uri"
             },
             "description": "Same as the `callback_url` body field."
+          },
+          {
+            "$ref": "#/components/parameters/AccountEmail"
+          },
+          {
+            "$ref": "#/components/parameters/AccountId"
           }
         ],
         "callbacks": {
@@ -601,7 +637,15 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountEmail"
+          },
+          {
+            "$ref": "#/components/parameters/AccountId"
+          }
+        ]
       }
     },
     "/v1/audio/transcriptions": {
@@ -672,7 +716,15 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AccountEmail"
+          },
+          {
+            "$ref": "#/components/parameters/AccountId"
+          }
+        ]
       }
     },
     "/api/tasks": {
@@ -761,6 +813,31 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/pool/status": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Account pool status",
+        "description": "Number of accounts per status, plus each account's pool ID and status so callers can choose an account_id. `cooling_down` and `daily_limit` are runtime states on top of an active account. The admin key also gets emails, nicknames and errors.",
+        "operationId": "getPoolStatus",
+        "responses": {
+          "200": {
+            "description": "Pool status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PoolStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
           }
         }
       }
@@ -1011,6 +1088,11 @@
           "reasoning_effort": {
             "type": "string",
             "description": "Alias accepted by OpenAI clients."
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional. Pool account ID (from GET /api/pool/status or the Account Pool page) to run this request on, instead of rotating. No fallback: if that account can't serve the request, it fails. Any key may use it, but only for accounts whose plan the key is allowed; otherwise 403 account_not_allowed (404 account_not_found if unknown)."
           }
         }
       },
@@ -1105,6 +1187,11 @@
           "stream": {
             "type": "boolean",
             "default": false
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional. Pool account ID (from GET /api/pool/status or the Account Pool page) to run this request on, instead of rotating. No fallback: if that account can't serve the request, it fails. Any key may use it, but only for accounts whose plan the key is allowed; otherwise 403 account_not_allowed (404 account_not_found if unknown)."
           }
         }
       },
@@ -1178,6 +1265,11 @@
               "type": "object",
               "additionalProperties": true
             }
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional. Pool account ID (from GET /api/pool/status or the Account Pool page) to run this request on, instead of rotating. No fallback: if that account can't serve the request, it fails. Any key may use it, but only for accounts whose plan the key is allowed; otherwise 403 account_not_allowed (404 account_not_found if unknown)."
           }
         }
       },
@@ -1236,6 +1328,11 @@
             "type": "string",
             "format": "uri",
             "description": "When the task finishes (success or failure), POST the task here. See the `taskFinished` callback. Alias: `webhook_url`. Also accepted as a query parameter."
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional. Pool account ID (from GET /api/pool/status or the Account Pool page) to run this request on, instead of rotating. No fallback: if that account can't serve the request, it fails. Any key may use it, but only for accounts whose plan the key is allowed; otherwise 403 account_not_allowed (404 account_not_found if unknown)."
           }
         }
       },
@@ -1540,6 +1637,113 @@
             "$ref": "#/components/schemas/Task"
           }
         }
+      },
+      "PoolStatus": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "active": {
+                "type": "integer"
+              },
+              "cooling_down": {
+                "type": "integer"
+              },
+              "daily_limit": {
+                "type": "integer"
+              },
+              "invalid": {
+                "type": "integer"
+              },
+              "disabled": {
+                "type": "integer"
+              }
+            }
+          },
+          "images_today": {
+            "type": "integer",
+            "description": "Images generated across the pool today (China calendar day)."
+          },
+          "daily_limit_per_account": {
+            "type": "integer",
+            "description": "Per-account daily cap from Settings; 0 = none."
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "accounts": {
+            "type": "array",
+            "description": "One entry per account. Every key gets id, type, status, cooldown and counters; email, nickname, cooldown_reason, last_used_at and last_error are admin-only.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "description": "Pool account ID — pass it as account_id."
+                },
+                "email": {
+                  "type": "string"
+                },
+                "nickname": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "example": "plus"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "cooling_down",
+                    "daily_limit",
+                    "invalid",
+                    "disabled"
+                  ]
+                },
+                "cooldown_kind": {
+                  "type": "string",
+                  "enum": [
+                    "image",
+                    "upload",
+                    "both"
+                  ]
+                },
+                "cooldown_until": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "cooldown_reason": {
+                  "type": "string"
+                },
+                "images_today": {
+                  "type": "integer"
+                },
+                "remaining": {
+                  "type": "integer",
+                  "description": "Image quota ChatGPT reports for the account."
+                },
+                "image_inflight": {
+                  "type": "integer"
+                },
+                "last_used_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "last_error": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "headers": {
@@ -1566,6 +1770,26 @@
         "schema": {
           "type": "string",
           "maxLength": 255
+        }
+      },
+      "AccountEmail": {
+        "name": "X-Account-Email",
+        "in": "header",
+        "required": false,
+        "description": "Admin key only: pin by account email instead of ID. Other keys get 403 account_pin_forbidden.",
+        "schema": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "AccountId": {
+        "name": "X-Account-Id",
+        "in": "header",
+        "required": false,
+        "description": "Same as the account_id body field (also accepted as ?account_id=).",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

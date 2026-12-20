@@ -77,8 +77,8 @@ async function api(path, options) {
 api.blob = async (path, options) => (await send(path, options)).blob();
 
 /** 以 SSE 方式读取流式响应，逐条回调解析后的事件。 */
-api.stream = async (path, body, onEvent) => {
-  const response = await send(path, { method: "POST", body });
+api.stream = async (path, body, onEvent, options = {}) => {
+  const response = await send(path, { ...options, method: "POST", body });
   const reader = response.body.pipeThrough(new TextDecoderStream()).pipeThrough(new EventSourceParserStream()).getReader();
   while (true) {
     const { done, value } = await reader.read();
@@ -884,6 +884,9 @@ Alpine.data("chat", () => {
     quota: null,
     todayImages: null,
     dailyLimit: 0,
+    /** 管理员可指定本次会话使用的号池账号（空为自动轮换），随会话保存在 extra.account_email。 */
+    poolAccounts: [],
+    account: "",
     settings: { ratio: "1:1", count: 1 },
     input: "",
     images: [],
@@ -905,6 +908,31 @@ Alpine.data("chat", () => {
       }).catch((error) => this.error = error.message);
       api("/api/conversations").then((result) => this.list = result).catch((error) => this.error = error.message);
       this.loadQuota();
+      this.loadPoolAccounts();
+      this.$watch("account", (email) => {
+        const active = this.active;
+        if (!active || (active.extra?.account_email ?? "") === email) return;
+        this.save(this.activeId, { extra: { ...(active.extra ?? {}), account_email: email } }).catch((error) => toast(error.message));
+      });
+    },
+
+    async loadPoolAccounts() {
+      if (session.get().role !== "admin") return;
+      try {
+        const { items } = await api("/api/accounts?page=1&page_size=500");
+        this.poolAccounts = items.map((item) => ({ email: item.email, label: item.nickname || item.email, type: item.type, status: item.effective_status || item.status }));
+      } catch (error) {
+        toast(error.message);
+      }
+    },
+
+    accountLabel(item) {
+      return [item.label, item.type, item.status === "正常" ? "" : item.status].filter(Boolean).join(" · ");
+    },
+
+    /** 选择了账号时随请求带上 X-Account-Email，服务端只用这个账号（仅管理员密钥允许）。 */
+    pinHeaders() {
+      return this.account ? { "X-Account-Email": this.account } : {};
     },
 
     destroy() {
@@ -1008,6 +1036,8 @@ Alpine.data("chat", () => {
         if (this.gone || seq !== selectionSeq || !this.list.some((entry) => entry.id === id)) return;
         this.loaded[id] = conversation;
         this.activeId = id;
+        const pinned = conversation.extra?.account_email ?? "";
+        this.account = !pinned || this.poolAccounts.some((item) => item.email === pinned) ? pinned : "";
         this.error = "";
         this.sideOpen = false;
         this.poll(id);
@@ -1081,7 +1111,7 @@ Alpine.data("chat", () => {
         await this.save(this.activeId, { messages });
         return { id: this.activeId, messages, turn };
       }
-      const created = await api("/api/conversations", { method: "POST", body: { title: title.slice(0, 30), type, model, messages: turn, extra } });
+      const created = await api("/api/conversations", { method: "POST", body: { title: title.slice(0, 30), type, model, messages: turn, extra: { ...(extra ?? {}), ...(this.account && { account_email: this.account }) } } });
       selectionSeq++;
       this.loaded[created.id] = created;
       this.list.unshift({ id: created.id, title: created.title, type });
@@ -1203,7 +1233,7 @@ Alpine.data("chat", () => {
           if (event.type !== "response.output_text.delta") return;
           output += event.delta;
           if (this.loaded[id]) this.loaded[id].messages = [...base, { role: "assistant", content: output }];
-        });
+        }, { headers: this.pinHeaders() });
         await this.save(id, { messages: [...base, { role: "assistant", content: output }] });
       } catch (error) {
         this.error = error.message;
@@ -1228,7 +1258,7 @@ Alpine.data("chat", () => {
           this.markBusy(busyId, 1);
         }
         this.input = "";
-        const blob = await api.blob("/v1/audio/speech", { method: "POST", body: { input, voice, response_format: format } });
+        const blob = await api.blob("/v1/audio/speech", { method: "POST", body: { input, voice, response_format: format }, headers: this.pinHeaders() });
         await this.save(id, { messages: [...base, { role: "assistant", content: [{ type: "audio", url: await readDataUrl(blob), format }] }] });
       } catch (error) {
         this.error = error.message;
@@ -1256,7 +1286,7 @@ Alpine.data("chat", () => {
           this.markBusy(busyId, 1);
         }
         this.audio = null;
-        const { text } = await api("/v1/audio/transcriptions", { method: "POST", body: form });
+        const { text } = await api("/v1/audio/transcriptions", { method: "POST", body: form, headers: this.pinHeaders() });
         await this.save(id, { messages: [...base, { role: "assistant", content: text }] });
       } catch (error) {
         this.error = error.message;
@@ -1298,9 +1328,10 @@ Alpine.data("chat", () => {
     },
 
     async submitImage(prompt, model, settings, refs, historyId, turnId) {
-      if (!refs.length) return api("/api/tasks/image-generation", { method: "POST", body: { prompt, history_id: historyId, turn_id: turnId, model, size: sizeOf(settings), n: 1 } });
+      if (!refs.length) return api("/api/tasks/image-generation", { method: "POST", headers: this.pinHeaders(), body: { prompt, history_id: historyId, turn_id: turnId, model, size: sizeOf(settings), n: 1 } });
       return api("/api/tasks/image-edit", {
         method: "POST",
+        headers: this.pinHeaders(),
         body: {
           prompt,
           ...(historyId && { history_id: historyId }),
@@ -3095,7 +3126,7 @@ const docs = [
   },
   {
     title: "聊天补全", method: "POST", path: "/v1/chat/completions",
-    input: [["model", "string", "模型名，例如 gpt-6-mini，也可用于图片兼容场景。"], ["messages", "array", "OpenAI 兼容消息数组。"], ["stream", "boolean", "可选，是否流式返回。"], ["n", "number", "可选，图片兼容场景会解析为生成数量。"]],
+    input: [["model", "string", "模型名，例如 gpt-6-mini，也可用于图片兼容场景。"], ["messages", "array", "OpenAI 兼容消息数组。"], ["stream", "boolean", "可选，是否流式返回。"], ["n", "number", "可选，图片兼容场景会解析为生成数量。"], ["account_id", "number", "可选，号池账号编号（见 GET /api/pool/status），请求只走这个账号、不轮换；也可用请求头 X-Account-Id。密钥只能指定其订阅等级允许的账号。"]],
     output: [["id", "string", "响应 ID。"], ["choices", "array", "OpenAI 兼容 choices。"], ["usage", "object", "可选，token 使用信息。"]],
     example: (base, key) => `curl ${base}/v1/chat/completions \\
   -H "Content-Type: application/json" \\
@@ -3104,7 +3135,7 @@ const docs = [
   },
   {
     title: "Responses", method: "POST", path: "/v1/responses",
-    input: [["model", "string", "模型名。"], ["input", "string | array | object", "用户输入，图片生成会从中解析提示词。"], ["tools", "array", "可选，传入 web_search 可开启联网搜索。"], ["stream", "boolean", "可选，是否流式返回。"]],
+    input: [["model", "string", "模型名。"], ["input", "string | array | object", "用户输入，图片生成会从中解析提示词。"], ["tools", "array", "可选，传入 web_search 可开启联网搜索。"], ["stream", "boolean", "可选，是否流式返回。"], ["account_id", "number", "可选，号池账号编号（见 GET /api/pool/status），请求只走这个账号、不轮换；也可用请求头 X-Account-Id。密钥只能指定其订阅等级允许的账号。"]],
     output: [["id", "string", "响应 ID。"], ["output", "array", "Responses 兼容输出。"], ["status", "string", "响应状态。"]],
     example: (base, key) => `curl ${base}/v1/responses \\
   -H "Content-Type: application/json" \\
@@ -3113,7 +3144,7 @@ const docs = [
   },
   {
     title: "图片生成", method: "POST", path: "/v1/images/generations",
-    input: [["prompt", "string", "图片生成提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["response_format", "string", "可选，默认 b64_json。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"], ["Idempotency-Key", "header", "可选，重试时带上相同的值：24 小时内返回原任务而不重复生成；同一个值用于不同请求返回 409。"]],
+    input: [["prompt", "string", "图片生成提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["response_format", "string", "可选，默认 b64_json。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"], ["Idempotency-Key", "header", "可选，重试时带上相同的值：24 小时内返回原任务而不重复生成；同一个值用于不同请求返回 409。"], ["account_id", "number", "可选，号池账号编号（见 GET /api/pool/status），请求只走这个账号、不轮换；也可用请求头 X-Account-Id。密钥只能指定其订阅等级允许的账号。"]],
     output: [["data", "array", "图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"], ["429", "error", "超出密钥限额：code 为 daily_image_limit_exceeded、concurrency_limit_exceeded 或 too_many_active_tasks。"]],
     example: (base, key) => `curl ${base}/v1/images/generations \\
   -H "Content-Type: application/json" \\
@@ -3122,7 +3153,7 @@ const docs = [
   },
   {
     title: "图片编辑", method: "POST", path: "/v1/images/edits",
-    input: [["image", "file | file[] | URL", "参考图，支持 multipart 上传，也支持 JSON 图片链接。"], ["prompt", "string", "编辑提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"], ["Idempotency-Key", "header", "可选，重试时带上相同的值：24 小时内返回原任务而不重复生成；同一个值用于不同请求返回 409。"]],
+    input: [["image", "file | file[] | URL", "参考图，支持 multipart 上传，也支持 JSON 图片链接。"], ["prompt", "string", "编辑提示词。"], ["model", "string", "可选，默认为生图模型。"], ["n", "number", "可选，生成数量，当前限制 1-4。"], ["size", "string", "可选，图片尺寸。"], ["quality", "string", "可选，默认 auto。"], ["async", "boolean", "可选，为 true 时立即返回 202 和任务，不等待图片；也可用查询参数 ?async=true。"], ["callback_url", "string", "可选，任务结束后向该地址 POST 签名的任务 JSON（见「任务回调」）。"], ["stream", "boolean", "可选，以 SSE 返回，等待期间每 10 秒发送 : ping 保活。"], ["Idempotency-Key", "header", "可选，重试时带上相同的值：24 小时内返回原任务而不重复生成；同一个值用于不同请求返回 409。"], ["account_id", "number", "可选，号池账号编号（见 GET /api/pool/status），请求只走这个账号、不轮换；也可用请求头 X-Account-Id。密钥只能指定其订阅等级允许的账号。"]],
     output: [["data", "array", "编辑后的图片结果列表。"], ["data[].b64_json", "string", "base64 图片内容。"], ["data[].url", "string", "部分配置下返回图片 URL。"], ["data[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["task_id", "number", "任务 ID，响应头 X-Task-Id 同时返回；连接中断后可用它查询结果。"], ["202 (async)", "object", "async 时返回任务对象，含 task_id 与 poll_url。"], ["429", "error", "超出密钥限额：code 为 daily_image_limit_exceeded、concurrency_limit_exceeded 或 too_many_active_tasks。"]],
     example: (base, key) => `curl ${base}/v1/images/edits \\
   -H "Authorization: Bearer ${key}" \\
@@ -3154,6 +3185,13 @@ const docs = [
     input: [["type", "string", "可选，逗号分隔任务类型：image_generation、image_edit。"], ["ids", "string", "可选，逗号分隔数据库任务 ID；不传则返回当前用户任务。"]],
     output: [["items", "array", "任务列表，每个任务的 results 是关系化产物列表。"], ["missing_ids", "string[]", "查询指定 ids 时，返回未找到的任务 ID。"], ["items[].status", "string", "queued / running / success / error。"], ["items[].results[].url", "string", "图片或文件下载地址。"], ["items[].results[].local_path", "string", "密钥开启「返回本地文件路径」时返回服务器上的文件路径。"], ["items[].callback_status", "string", "回调投递结果：delivered 或失败原因。"]],
     example: (base, key) => `curl "${base}/api/tasks?type=image_generation&ids=<task_id>" \\
+  -H "Authorization: Bearer ${key}"`,
+  },
+  {
+    title: "号池状态", method: "GET", path: "/api/pool/status",
+    input: [["Authorization", "header", "任意有效密钥；管理员密钥额外返回每个账号的详情。"]],
+    output: [["total", "number", "账号总数。"], ["counts", "object", "按状态计数：active、cooling_down、daily_limit、invalid、disabled。"], ["images_today", "number", "全池今日生图数。"], ["accounts[].id", "number", "号池账号编号，作为 account_id 传入。"], ["accounts", "array", "每个账号的编号、套餐、状态与冷却；邮箱、备注、冷却原因与错误仅管理员可见。"]],
+    example: (base, key) => `curl ${base}/api/pool/status \\
   -H "Authorization: Bearer ${key}"`,
   },
   {

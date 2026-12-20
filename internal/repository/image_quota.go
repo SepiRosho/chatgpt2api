@@ -30,6 +30,8 @@ type ImageSelectFilter struct {
 	NowUnix     int64
 	Today       string
 	ExcludedIDs []int64
+	// OnlyEmail restricts selection to one account (an admin pinned the request to it).
+	OnlyEmail string
 }
 
 func (f ImageSelectFilter) normalized() ImageSelectFilter {
@@ -109,6 +111,9 @@ func eligibleImageAccounts(db *gorm.DB, filter ImageSelectFilter) *gorm.DB {
 	}
 	if len(filter.ExcludedIDs) > 0 {
 		q = q.Where("id NOT IN ?", filter.ExcludedIDs)
+	}
+	if filter.OnlyEmail != "" {
+		q = q.Where("email = ?", filter.OnlyEmail)
 	}
 	if filter.NeedUpload {
 		if filter.codexRoute() {

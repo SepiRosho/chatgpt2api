@@ -64,6 +64,8 @@ type ImageRequest struct {
 	Async bool
 	// CallbackURL receives a signed POST when the task finishes.
 	CallbackURL string
+	// AccountID (raw JSON/form value) pins the request to one pool account; see ResolveAccountPin.
+	AccountID any
 }
 type ImageResult struct {
 	B64           string
