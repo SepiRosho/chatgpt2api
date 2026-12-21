@@ -1795,6 +1795,22 @@
                     <input type="password" class="input input-sm mono" autocomplete="new-password" x-model="config.muse.api_key" :placeholder="config.muse.api_key_set ? '已设置，留空则保持不变' : 'm2a_...'">
                   </div>
                   <div class="setting-row">
+                    <div class="setting-text"><div class="setting-name">生图兜底</div><p class="setting-desc">ChatGPT 账号全部不可用或生成失败时，把这张图转交 Muse 生成。指定了账号或带蒙版的编辑请求不兜底。</p></div>
+                    <div class="tabs tabs-box tabs-sm segmented"><template x-for="[value, label] in onOff"><button type="button" class="tab" :class="{ 'tab-active': config.muse.image_fallback === value }" @click="config.muse.image_fallback = value" x-text="label"></button></template></div>
+                  </div>
+                  <div class="setting-row" x-show="config.muse.image_fallback">
+                    <div class="setting-text"><div class="setting-name">兜底模型</div><p class="setting-desc">用于兜底的 Muse 图片模型。</p></div>
+                    <input class="input input-sm mono" x-model="config.muse.fallback_model" placeholder="muse-image-2.0">
+                  </div>
+                  <div class="setting-row" x-show="config.muse.image_fallback">
+                    <div class="setting-text"><div class="setting-name">兜底并发</div><p class="setting-desc">同时交给 Muse 生成的兜底图片数，其余在队列中等待。Muse 服务默认同时只处理 2 个任务。</p></div>
+                    <label class="input input-sm"><input type="number" min="1" max="16" class="num" x-model.number="config.muse.fallback_concurrency"><span class="text-subtle">个</span></label>
+                  </div>
+                  <div class="setting-row" x-show="config.muse.image_fallback">
+                    <div class="setting-text"><div class="setting-name">兜底队列上限</div><p class="setting-desc">最多排队等待的兜底图片数，队列满时直接返回 ChatGPT 的错误。</p></div>
+                    <label class="input input-sm"><input type="number" min="1" max="500" class="num" x-model.number="config.muse.fallback_queue_size"><span class="text-subtle">张</span></label>
+                  </div>
+                  <div class="setting-row">
                     <div class="setting-text"><div class="setting-name">连接检查</div><p class="setting-desc">使用已保存的设置连接 Muse 服务并读取账号数。</p></div>
                     <div class="vstack vstack-xs">
                       <button type="button" class="btn btn-sm" :disabled="busy !== '' || dirty" @click="checkMuse()"><span class="loading loading-spinner loading-xs" x-show="busy === 'muse-check'"></span>检查连接</button>

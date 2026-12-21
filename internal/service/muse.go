@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/png"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/basketikun/chatgpt2api/internal/muse"
@@ -40,36 +41,140 @@ func (s *AIService) museImages(ctx context.Context, r ImageRequest, log *CallLog
 	if PinnedAccount(ctx) != "" || r.AccountID != nil && r.AccountID != "" {
 		return nil, &ImageError{Err: errors.New("Choosing an account isn't supported for Muse models yet"), Status: 400, Code: "account_pin_unsupported"}
 	}
-	req := muse.ImageCall{Prompt: r.Prompt, Model: r.Model, Size: r.Size, AspectRatio: r.AspectRatio, Images: r.Images}
 	urls := []string{}
 	for range r.Count {
-		call, cancel := context.WithTimeout(ctx, 15*time.Minute)
-		data, revised, e := s.Muse.GenerateImage(call, req)
-		cancel()
+		result, e := s.museImage(ctx, r, r.Model)
 		if e != nil {
-			failure := &ImageError{Err: e, Status: http.StatusBadGateway, Code: "muse_unavailable", AccountEmail: "muse"}
-			var upstream *muse.Error
-			if errors.As(e, &upstream) {
-				if upstream.Status == 401 {
-					failure.Code = "muse_account_invalid"
-				} else {
-					failure.Status, failure.Code = upstream.Status, "muse_error"
-				}
-			}
-			return nil, failure
+			return nil, e
 		}
-		if data, e = asPNG(data); e != nil {
-			return nil, &ImageError{Err: fmt.Errorf("Muse returned an unreadable image: %w", e), Status: http.StatusBadGateway, Code: "muse_error", AccountEmail: "muse"}
-		}
-		stored, e := s.images.Save(ctx, data, r.BaseURL, r.Prompt)
-		if e != nil {
-			return nil, &ImageError{Err: e, Status: 500, Code: "image_save_failed"}
-		}
-		results = append(results, ImageResult{B64: base64.StdEncoding.EncodeToString(data), URL: stored.URL, Rel: stored.Rel, Local: stored.Storage != "webdav", RevisedPrompt: defaultString(revised, r.Prompt)})
-		urls = append(urls, stored.URL)
+		results = append(results, result)
+		urls = append(urls, result.URL)
 	}
 	detail["urls"] = urls
 	return results, nil
+}
+
+// museImage generates and stores one image on Muse with the given model.
+func (s *AIService) museImage(ctx context.Context, r ImageRequest, model string) (ImageResult, error) {
+	req := muse.ImageCall{Prompt: r.Prompt, Model: model, Size: r.Size, AspectRatio: r.AspectRatio, Images: r.Images}
+	call, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	data, revised, err := s.Muse.GenerateImage(call, req)
+	cancel()
+	if err != nil {
+		failure := &ImageError{Err: err, Status: http.StatusBadGateway, Code: "muse_unavailable", AccountEmail: "muse"}
+		var upstream *muse.Error
+		if errors.As(err, &upstream) {
+			if upstream.Status == 401 {
+				failure.Code = "muse_account_invalid"
+			} else {
+				failure.Status, failure.Code = upstream.Status, "muse_error"
+			}
+		}
+		return ImageResult{}, failure
+	}
+	if data, err = asPNG(data); err != nil {
+		return ImageResult{}, &ImageError{Err: fmt.Errorf("Muse returned an unreadable image: %w", err), Status: http.StatusBadGateway, Code: "muse_error", AccountEmail: "muse"}
+	}
+	stored, err := s.images.Save(ctx, data, r.BaseURL, r.Prompt)
+	if err != nil {
+		return ImageResult{}, &ImageError{Err: err, Status: 500, Code: "image_save_failed"}
+	}
+	return ImageResult{B64: base64.StdEncoding.EncodeToString(data), URL: stored.URL, Rel: stored.Rel, Local: stored.Storage != "webdav", RevisedPrompt: defaultString(revised, r.Prompt), Provider: "muse"}, nil
+}
+
+// fallbackQueue limits ChatGPT-to-Muse image fallbacks: at most FallbackConcurrency run at once and
+// at most FallbackQueueSize wait for a slot. Limits are read on every call so settings apply at once.
+type fallbackQueue struct {
+	mu      sync.Mutex
+	cond    *sync.Cond
+	running int
+	waiting int
+	served  int64
+	dropped int64
+}
+
+func newFallbackQueue() *fallbackQueue {
+	q := &fallbackQueue{}
+	q.cond = sync.NewCond(&q.mu)
+	return q
+}
+
+var errFallbackQueueFull = errors.New("Muse fallback queue is full")
+
+// acquire waits for a slot; it returns errFallbackQueueFull when too many are already waiting,
+// or the context error if the caller gives up first.
+func (q *fallbackQueue) acquire(ctx context.Context, slots, queueSize int) (func(), error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.running >= slots && q.waiting >= queueSize {
+		q.dropped++
+		return nil, errFallbackQueueFull
+	}
+	stop := context.AfterFunc(ctx, func() {
+		q.mu.Lock()
+		q.cond.Broadcast()
+		q.mu.Unlock()
+	})
+	defer stop()
+	q.waiting++
+	for q.running >= slots && ctx.Err() == nil {
+		q.cond.Wait()
+	}
+	q.waiting--
+	if err := ctx.Err(); err != nil {
+		q.cond.Broadcast()
+		return nil, err
+	}
+	q.running++
+	q.served++
+	return func() {
+		q.mu.Lock()
+		q.running--
+		q.cond.Broadcast()
+		q.mu.Unlock()
+	}, nil
+}
+
+// FallbackStats reports the queue for the admin status endpoint.
+func (s *AIService) FallbackStats() map[string]any {
+	q := s.fallback
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	settings := s.config.MuseConfig()
+	return map[string]any{"enabled": settings.Enabled && settings.ImageFallback, "model": settings.FallbackModel, "running": q.running, "waiting": q.waiting, "served": q.served, "dropped": q.dropped, "concurrency": settings.FallbackConcurrency, "queue_size": settings.FallbackQueueSize}
+}
+
+// canFallback reports whether a failed ChatGPT image may be retried on Muse.
+func (s *AIService) canFallback(ctx context.Context, r ImageRequest) bool {
+	settings := s.config.MuseConfig()
+	if !settings.Enabled || !settings.ImageFallback || ctx.Err() != nil {
+		return false
+	}
+	// A pinned account means "only this account"; masks are inpainting, which Muse can't do.
+	if PinnedAccount(ctx) != "" || len(r.Masks) > 0 {
+		return false
+	}
+	return true
+}
+
+// fallbackImage queues one failed ChatGPT image for Muse. The original error is returned when the
+// queue is full, so callers still see why ChatGPT failed.
+func (s *AIService) fallbackImage(ctx context.Context, r ImageRequest, index int, cause error, log *CallLog) (ImageResult, error) {
+	settings := s.config.MuseConfig()
+	log.Add("ChatGPT 生图失败，转交 Muse 兜底", map[string]any{"position": index, "error": cause.Error(), "model": settings.FallbackModel})
+	release, err := s.fallback.acquire(ctx, settings.FallbackConcurrency, settings.FallbackQueueSize)
+	if err != nil {
+		log.Add("Muse 兜底未执行", map[string]any{"position": index, "error": err.Error()})
+		return ImageResult{}, cause
+	}
+	defer release()
+	result, err := s.museImage(ctx, r, settings.FallbackModel)
+	if err != nil {
+		log.Add("Muse 兜底失败", map[string]any{"position": index, "error": err.Error()})
+		return ImageResult{}, fmt.Errorf("%w (Muse fallback also failed: %v)", cause, err)
+	}
+	log.Add("Muse 兜底成功", map[string]any{"position": index, "url": result.URL})
+	return result, nil
 }
 
 // asPNG re-encodes Muse output (WebP or JPEG) as PNG: the gallery stores every image as .png

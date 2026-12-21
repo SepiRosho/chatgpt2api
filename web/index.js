@@ -3248,7 +3248,7 @@ Alpine.data("settings", () => ({
     await this.run("muse-check", async () => {
       const status = await api("/api/muse/status");
       this.results.muse = status.reachable
-        ? { ok: true, text: `已连接，${status.accounts ?? 0} 个账号` }
+        ? { ok: true, text: `已连接，${status.accounts ?? 0} 个账号` + (status.fallback?.enabled ? `；兜底 进行中 ${status.fallback.running} · 排队 ${status.fallback.waiting} · 已完成 ${status.fallback.served}` : "") }
         : { ok: false, text: status.enabled ? (status.error || "无法连接") : "Muse 未启用" };
     });
   },

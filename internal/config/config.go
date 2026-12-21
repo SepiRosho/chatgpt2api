@@ -18,9 +18,20 @@ type MuseSettings struct {
 	Enabled bool   `yaml:"enabled" json:"enabled"`
 	BaseURL string `yaml:"base_url" json:"base_url"`
 	APIKey  string `yaml:"api_key" json:"-"`
+	// ImageFallback retries ChatGPT image generations that failed on every account with Muse.
+	ImageFallback bool `yaml:"image_fallback" json:"image_fallback"`
+	// FallbackModel is the Muse image model used for fallbacks.
+	FallbackModel string `yaml:"fallback_model" json:"fallback_model"`
+	// FallbackConcurrency caps fallback images generating at once; the rest wait in the queue.
+	FallbackConcurrency int `yaml:"fallback_concurrency" json:"fallback_concurrency"`
+	// FallbackQueueSize caps fallback images waiting for a slot; beyond it the ChatGPT error is returned.
+	FallbackQueueSize int `yaml:"fallback_queue_size" json:"fallback_queue_size"`
 }
 
-const defaultMuseURL = "http://127.0.0.1:18610"
+const (
+	defaultMuseURL           = "http://127.0.0.1:18610"
+	defaultMuseFallbackModel = "muse-image-2.0"
+)
 
 func (c *Config) MuseConfig() MuseSettings {
 	c.mu.RLock()
@@ -34,6 +45,21 @@ func (m *MuseSettings) validate() error {
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || strings.ContainsAny(m.BaseURL, "?#") {
 		return errors.New("muse.base_url must be an absolute http(s) URL without credentials, query or fragment")
 	}
+	m.FallbackModel = strings.TrimSpace(m.FallbackModel)
+	if m.FallbackModel == "" {
+		m.FallbackModel = defaultMuseFallbackModel
+	}
+	if !strings.HasPrefix(strings.ToLower(m.FallbackModel), "muse-") || !strings.Contains(strings.ToLower(m.FallbackModel), "image") {
+		return errors.New("muse.fallback_model must be a Muse image model, e.g. muse-image-2.0")
+	}
+	if m.FallbackConcurrency <= 0 {
+		m.FallbackConcurrency = 2
+	}
+	m.FallbackConcurrency = min(m.FallbackConcurrency, 16)
+	if m.FallbackQueueSize <= 0 {
+		m.FallbackQueueSize = 20
+	}
+	m.FallbackQueueSize = min(m.FallbackQueueSize, 500)
 	return nil
 }
 func (m *MuseSettings) applyEnv() error {
@@ -236,6 +262,18 @@ func (c *Config) Update(values map[string]any) (map[string]any, error) {
 		if v, ok := fields["api_key"].(string); ok && v != "" {
 			saved.APIKey = v
 		}
+		if v, ok := fields["image_fallback"].(bool); ok {
+			saved.ImageFallback = v
+		}
+		if v, ok := fields["fallback_model"].(string); ok {
+			saved.FallbackModel = v
+		}
+		if v, ok := fields["fallback_concurrency"].(float64); ok {
+			saved.FallbackConcurrency = int(v)
+		}
+		if v, ok := fields["fallback_queue_size"].(float64); ok {
+			saved.FallbackQueueSize = int(v)
+		}
 		if err := saved.validate(); err != nil {
 			return nil, err
 		}
@@ -333,7 +371,7 @@ func (c *Config) publicLocked() map[string]any {
 	result["refresh_account_interval_minute"] = c.Account.RefreshIntervalMinute
 	result["auto_remove_invalid_accounts"] = c.Account.AutoRemoveInvalid
 	result["remove_conversation_after_result"] = c.Account.RemoveConversation
-	result["muse"] = map[string]any{"enabled": c.Muse.Enabled, "base_url": c.Muse.BaseURL, "api_key_set": c.Muse.APIKey != ""}
+	result["muse"] = map[string]any{"enabled": c.Muse.Enabled, "base_url": c.Muse.BaseURL, "api_key_set": c.Muse.APIKey != "", "image_fallback": c.Muse.ImageFallback, "fallback_model": c.Muse.FallbackModel, "fallback_concurrency": c.Muse.FallbackConcurrency, "fallback_queue_size": c.Muse.FallbackQueueSize}
 	result["webhook_allowed_hosts"] = append([]string{}, c.WebhookAllowedHosts...)
 	storage := map[string]any{}
 	data, _ := yaml.Marshal(c.Image.Storage)

@@ -20,10 +20,13 @@ type PoolAccountStatus struct {
 	CooldownUntil  *string `json:"cooldown_until,omitempty"`
 	CooldownReason *string `json:"cooldown_reason,omitempty"`
 	ImagesToday    int     `json:"images_today"`
-	Remaining      int     `json:"remaining"`
-	ImageInflight  int     `json:"image_inflight"`
-	LastUsedAt     *string `json:"last_used_at,omitempty"`
-	LastError      *string `json:"last_error,omitempty"`
+	// Remaining is what the per-account daily cap still allows today; null when no cap is set.
+	// (The stored upstream "remaining" is not exposed: ChatGPT keeps reporting the plan's nominal
+	// value, so limits are tracked through cooldowns instead.)
+	Remaining     *int    `json:"remaining"`
+	ImageInflight int     `json:"image_inflight"`
+	LastUsedAt    *string `json:"last_used_at,omitempty"`
+	LastError     *string `json:"last_error,omitempty"`
 }
 
 // PoolStatus summarizes the account pool: totals per status and one entry per account (full
@@ -75,7 +78,7 @@ func (s *AccountService) PoolStatus(ctx context.Context, admin bool) (PoolStatus
 		result.Counts[code]++
 		today := item.TodayImageCount(now)
 		result.ImagesToday += today
-		entry := PoolAccountStatus{ID: item.ID, Type: item.Type, Status: code, CooldownKind: kind, ImagesToday: today, Remaining: item.Remaining, ImageInflight: item.ImageInflight}
+		entry := PoolAccountStatus{ID: item.ID, Type: item.Type, Status: code, CooldownKind: kind, ImagesToday: today, Remaining: capRemaining(dailyLimit, today), ImageInflight: item.ImageInflight}
 		if code == "cooling_down" {
 			until := max(item.ImageCooldownUntil, item.UploadCooldownUntil)
 			stamp := time.Unix(until, 0).UTC().Format(time.RFC3339)
@@ -134,4 +137,13 @@ func musePool(ctx context.Context, client *muse.Client, admin bool) map[string]a
 		entries = append(entries, entry)
 	}
 	return map[string]any{"reachable": true, "total": len(entries), "counts": counts, "accounts": entries}
+}
+
+// capRemaining is what the per-account daily cap still allows; nil when there is no cap.
+func capRemaining(limit, today int) *int {
+	if limit <= 0 {
+		return nil
+	}
+	left := max(0, limit-today)
+	return &left
 }

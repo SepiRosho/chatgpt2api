@@ -64,7 +64,7 @@ func newMuseGateway(t *testing.T, fake http.HandlerFunc) *museGateway {
 	api := engine.Group("/api")
 	NewTaskHandler(tasks, nil, images, cfg).RegisterRoutes(api)
 	NewPoolStatusHandler(accounts).RegisterRoutes(api)
-	RegisterMuseAdmin(engine.Group("/api", Admin), cfg, ai.Muse)
+	RegisterMuseAdmin(engine.Group("/api", Admin), cfg, ai.Muse, ai.FallbackStats)
 	RegisterPublicVideos(engine)
 	return &museGateway{engine, cfg, tasks, sidecar}
 }

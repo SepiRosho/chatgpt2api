@@ -638,6 +638,14 @@ const exact = {
   "外观模式": "Appearance",
   "使用账号": "Account",
   "号池编号": "Pool ID",
+  "生图兜底": "Image fallback",
+  "ChatGPT 账号全部不可用或生成失败时，把这张图转交 Muse 生成。指定了账号或带蒙版的编辑请求不兜底。": "When no ChatGPT account can make an image, or generation fails, hand that image to Muse. Requests pinned to an account and masked edits don't fall back.",
+  "兜底模型": "Fallback model",
+  "用于兜底的 Muse 图片模型。": "Muse image model used for fallbacks.",
+  "兜底并发": "Fallback concurrency",
+  "同时交给 Muse 生成的兜底图片数，其余在队列中等待。Muse 服务默认同时只处理 2 个任务。": "Fallback images generated on Muse at once; the rest wait in the queue. The Muse service handles 2 jobs at a time by default.",
+  "兜底队列上限": "Fallback queue limit",
+  "最多排队等待的兜底图片数，队列满时直接返回 ChatGPT 的错误。": "Most fallback images that can wait. When the queue is full, the ChatGPT error is returned.",
   "视频生成（Muse）": "Video generation (Muse)",
   "视频描述。": "What the video should show.",
   "可选，默认 muse-video-2.0。": "Optional. Defaults to muse-video-2.0.",
@@ -887,6 +895,7 @@ const words = {
 };
 
 const patterns = [
+  [/^已连接，(\d+) 个账号；兜底 进行中 (\d+) · 排队 (\d+) · 已完成 (\d+)$/, (t, n, run, wait, done) => `Connected, ${plural(n, "account", "accounts")}; fallback: ${run} running · ${wait} queued · ${done} done`],
   [/^删除「(.+)」后，它将不再参与 Muse 请求。$/, (t, name) => `After deleting "${name}", it won't serve Muse requests any more.`],
   [/^本周已用 (\d+)%$/, (t, pct) => `${pct}% used this week`],
   [/^(.+) · 本周已用 (\d+)%$/, (t, plan, pct) => `${plan} · ${pct}% used this week`],

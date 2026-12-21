@@ -593,6 +593,9 @@ func (h *AIHandler) imagesResponse(ctx context.Context, request service.ImageReq
 	data := make([]gin.H, 0, len(outcome.Results))
 	for _, result := range outcome.Results {
 		item := gin.H{"revised_prompt": result.RevisedPrompt}
+		if result.Provider != "" {
+			item["provider"] = result.Provider
+		}
 		if request.ResponseFormat == "url" {
 			item["url"] = result.URL
 		} else if encoded, err := h.tasks.ImageBase64(ctx, result); err == nil {

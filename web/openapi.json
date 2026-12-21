@@ -1835,6 +1835,13 @@
                 "local_path": {
                   "type": "string",
                   "description": "Absolute path of the file on the server. Only when the API key has \"Return local file paths\" enabled and the image is stored locally."
+                },
+                "provider": {
+                  "type": "string",
+                  "enum": [
+                    "muse"
+                  ],
+                  "description": "Present when Muse made this image: a muse-* model, or the ChatGPT-to-Muse fallback (Settings > Muse > Image fallback) after every ChatGPT account failed."
                 }
               }
             }
@@ -2118,8 +2125,11 @@
                   "type": "integer"
                 },
                 "remaining": {
-                  "type": "integer",
-                  "description": "Image quota ChatGPT reports for the account."
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "description": "Images the per-account daily cap still allows today (Settings > image generation). null when no cap is set: ChatGPT doesn't report a usable remaining count, so use status (active / cooling_down / daily_limit) to decide whether an account can take work."
                 },
                 "image_inflight": {
                   "type": "integer"

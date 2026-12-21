@@ -31,6 +31,7 @@ import (
 
 type AIService struct {
 	Muse     *muse.Client
+	fallback *fallbackQueue
 	accounts *AccountService
 	catalog  *CatalogService
 	images   *ImageService
@@ -76,6 +77,7 @@ type ImageResult struct {
 	Rel           string // path relative to data/images
 	Local         bool   // stored on this server's disk
 	RevisedPrompt string
+	Provider      string // "muse" when Muse made the image (directly or as a fallback)
 }
 type ImageError struct {
 	Err            error
@@ -95,7 +97,7 @@ func NewAIService(accounts *AccountService, catalog *CatalogService, images *Ima
 	if catalog != nil {
 		client = catalog.Muse
 	}
-	return &AIService{Muse: client, accounts: accounts, catalog: catalog, images: images, logs: logs, proxy: proxy, config: config, cache: map[string]cachedProtocol{}}
+	return &AIService{Muse: client, fallback: newFallbackQueue(), accounts: accounts, catalog: catalog, images: images, logs: logs, proxy: proxy, config: config, cache: map[string]cachedProtocol{}}
 }
 
 func (s *AIService) Text(ctx context.Context, modelName string, messages []map[string]any, effort string, search bool, delta func(string) error, callLog *CallLog) (string, error) {
@@ -544,6 +546,18 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 			transientAttempts := 0
 			maxAccountSwitches := max(10, s.config.Image.AccountRetries+1)
 			var lastLimitErr *ImageError
+			// fail gives up on this image: with fallback on, it is queued for Muse first.
+			fail := func(err error) {
+				if s.canFallback(ctx, request) {
+					result, fallbackErr := s.fallbackImage(ctx, request, index, err, callLog)
+					if fallbackErr == nil {
+						results[index] = result
+						return
+					}
+					err = fallbackErr
+				}
+				errs <- err
+			}
 			for {
 				result, accountID, accountSwitched, retryable, err := s.generateImage(ctx, request, callLog, index, excludedIDs)
 				if err == nil {
@@ -562,20 +576,20 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 					if ie != nil && ie.Code == "insufficient_quota" && ie.RetryAfter == 0 && lastLimitErr != nil && lastLimitErr.RetryAfter > 0 {
 						ie.RetryAfter = lastLimitErr.RetryAfter
 					}
-					errs <- err
+					fail(err)
 					return
 				}
 				if accountSwitched {
 					accountSwitches++
 					if accountSwitches >= maxAccountSwitches {
-						errs <- err
+						fail(err)
 						return
 					}
 					callLog.Add("账号限流切换其他账号重试", map[string]any{"position": index, "switch": accountSwitches, "error": err.Error()})
 					continue
 				}
 				if transientAttempts >= s.config.Image.AccountRetries {
-					errs <- err
+					fail(err)
 					return
 				}
 				transientAttempts++
@@ -595,10 +609,18 @@ func (s *AIService) Images(ctx context.Context, request ImageRequest, callLog *C
 		return nil, err
 	}
 	urls := make([]string, 0, len(results))
+	fallbacks := 0
 	for _, result := range results {
 		urls = append(urls, result.URL)
+		if result.Provider == "muse" {
+			fallbacks++
+		}
 	}
-	callLog.Save("调用完成", "success", map[string]any{"urls": urls})
+	detail := map[string]any{"urls": urls}
+	if fallbacks > 0 {
+		detail["muse_fallback"] = fallbacks
+	}
+	callLog.Save("调用完成", "success", detail)
 	return results, nil
 }
 

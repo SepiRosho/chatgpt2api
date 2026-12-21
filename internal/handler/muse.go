@@ -117,10 +117,14 @@ func forwardMuse(c *gin.Context, client *muse.Client, path string, body io.Reade
 	return resp.StatusCode, err
 }
 
-func RegisterMuseAdmin(router *gin.RouterGroup, cfg *config.Config, client *muse.Client) {
+// fallbackStats, when set, reports the ChatGPT-to-Muse image fallback queue on /muse/status.
+func RegisterMuseAdmin(router *gin.RouterGroup, cfg *config.Config, client *muse.Client, fallbackStats func() map[string]any) {
 	router.GET("/muse/status", func(c *gin.Context) {
 		settings := cfg.MuseConfig()
 		result := gin.H{"enabled": settings.Enabled, "base_url": settings.BaseURL, "reachable": false, "accounts": 0, "error": ""}
+		if fallbackStats != nil {
+			result["fallback"] = fallbackStats()
+		}
 		if settings.Enabled {
 			ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 			defer cancel()
