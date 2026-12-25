@@ -75,6 +75,12 @@ jobs:
           bash deploy/ci/check.sh switched
       - name: Browser, limits and memory
         run: bash deploy/ci/check.sh browser
+      - name: Same with regular Chrome instead of the slim browser
+        if: matrix.arch == 'amd64' && matrix.prebuilt
+        run: |
+          sudo MUSE_BROWSER=full bash deploy/install-muse.sh update
+          bash deploy/ci/check.sh browser full
+          sudo bash deploy/install-muse.sh update
       - name: Update again, then a failed update
         run: |
           set -euo pipefail

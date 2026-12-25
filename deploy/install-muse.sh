@@ -71,12 +71,14 @@ install_browser() {
     esac
 }
 
-write_slim_wrapper() {  # write_slim_wrapper FILE BINARY; czg passes its own flags, these come after them
+# Chrome's own sandbox can't start under this locked-down service (and muse2api only turns it off for
+# some of its pages), so the wrapper always does. Only muse.ai is opened, as an unprivileged user.
+write_wrapper() {  # write_wrapper FILE BINARY; muse2api passes its own flags, these come after them
     cat > "$1" <<EOF
 #!/bin/sh
 echo 900 2>/dev/null > /proc/self/oom_score_adj || :
 exec "$2" "\$@" \\
-    --disable-extensions --disable-component-update --disable-sync --mute-audio --in-process-gpu \\
+    --no-sandbox --disable-extensions --disable-component-update --disable-sync --mute-audio --in-process-gpu \\
     --disk-cache-size=52428800 \\
     --disable-features=Translate,BackForwardCache,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess \\
     "--js-flags=--optimize-for-size --max-semi-space-size=2"
@@ -124,7 +126,7 @@ for item in stable["downloads"]["chrome-headless-shell"]:
         rm -f "$BROWSER_DIR/download.zip"
         touch "$target/.complete"
     fi
-    write_slim_wrapper "$SLIM_BROWSER.new" "$target/chrome-headless-shell-$platform/chrome-headless-shell"
+    write_wrapper "$SLIM_BROWSER.new" "$target/chrome-headless-shell-$platform/chrome-headless-shell"
     browser_renders "$SLIM_BROWSER.new" || return 1
     mv "$SLIM_BROWSER.new" "$SLIM_BROWSER"
 }
@@ -139,6 +141,11 @@ choose_browser() {  # sets BROWSER
         say "The slim browser doesn't run here; using regular Chrome instead"
     fi
     BROWSER="$(find_browser || true)"
+    if [ -n "$BROWSER" ]; then
+        install -d -m 755 "$BROWSER_DIR"
+        write_wrapper "$BROWSER_DIR/full-browser" "$BROWSER"
+        BROWSER="$BROWSER_DIR/full-browser"
+    fi
 }
 
 find_python() {  # prints a Python 3.11+ command
