@@ -15,7 +15,7 @@ case "$1" in
             api POST /admin/accounts -d "{\"label\":\"$name\",\"cookies\":{\"hatch_sess\":\"fake-$name\",\"hatch_vml\":\"fake-$name\",\"hatch_native_auth_device\":\"fake-$name\"}}" >/dev/null
         done
         api GET /admin/accounts | jq -c '[.accounts[] | {id, "label": .label}] | sort_by(.label)' > /tmp/accounts-before
-        sudo sha256sum /opt/muse2api/.env > /tmp/env-before; echo "$KEY" > /tmp/key-before
+        echo "$KEY" > /tmp/key-before
         cat /tmp/accounts-before
         ;;
     czg-restored)
@@ -54,7 +54,11 @@ case "$1" in
         [ "$state" = waiting_login ] || fail "sign-in window: $state $(api GET "/admin/guided-login/status/$session")"
         sleep 8
         ok "sign-in window open, $(pgrep -c -f "$process") browser processes, memory $(memory) MB"
-        [ "$(cat "/proc/$(pgrep -f -o "$process.*remote-debugging")/oom_score_adj")" -ge 900 ] || fail "Chrome isn't first in line when memory runs out"
+        # Regular Chrome sets its own value; the slim one keeps ours.
+        if [ "$want" = muse-browser ]; then
+            [ "$(cat "/proc/$(pgrep -f -o "$process.*remote-debugging")/oom_score_adj")" -ge 900 ] || fail "Chrome isn't first in line when memory runs out"
+            [ "$(systemctl show muse2api -p NoNewPrivileges --value)" = yes ] || fail "service isn't locked down"
+        fi
         [ "$(api GET /admin/guard | jq .pages_in_use)" = 1 ] || fail "page not counted"
         account="$(jq -r '.[0].id' /tmp/accounts-before)"
         code="$(curl -s -o /tmp/refused -w '%{http_code}' -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{}' "$URL/admin/accounts/$account/open-browser")"

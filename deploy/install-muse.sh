@@ -227,7 +227,9 @@ choose_worker() {  # sets WORKER to a binary that matches the checked-out releas
 }
 
 write_unit() {
-    local browser="$1"
+    # Ubuntu 24.04 has an AppArmor profile for regular Chrome, and switching to it needs new privileges.
+    local browser="$1" locked=true
+    if [ "$browser" != "$SLIM_BROWSER" ]; then locked=false; fi
     cat > "$UNIT" <<EOF
 [Unit]
 Description=muse2api - Muse service for chatgpt2api
@@ -259,7 +261,7 @@ ExecStart=$VENV/bin/python -m uvicorn muse_guard:app --host 127.0.0.1 --port $PO
 Restart=always
 RestartSec=3
 LimitNOFILE=65535
-NoNewPrivileges=true
+NoNewPrivileges=$locked
 MemoryHigh=1500M
 MemoryMax=$MEMORY_MAX
 OOMPolicy=continue
@@ -326,8 +328,14 @@ deploy() {  # deploy TAG: switch to a release, or return to exactly what was run
     chown -R "$SVC_USER:$SVC_USER" "$APP_DIR"
     printf '%s\n' "$old_unit" > "$UNIT"
     systemctl daemon-reload
-    systemctl restart muse2api
-    die "The update failed; the previous version is running again and your accounts are unchanged."
+    systemctl restart muse2api || true
+    for _ in $(seq 1 60); do
+        if curl -fsS --max-time 3 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
+            die "The update failed; the previous version is running again and your accounts are unchanged."
+        fi
+        sleep 1
+    done
+    die "The update failed. The previous version was put back but isn't answering; see: journalctl -u muse2api -n 80"
 }
 
 link_chatgpt2api() {  # point chatgpt2api at the sidecar (Settings > Muse can change it later)
