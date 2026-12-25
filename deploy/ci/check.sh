@@ -57,8 +57,8 @@ case "$1" in
         # Regular Chrome sets its own value; the slim one keeps ours.
         if [ "$want" = muse-browser ]; then
             [ "$(cat "/proc/$(pgrep -f -o "$process.*remote-debugging")/oom_score_adj")" -ge 900 ] || fail "Chrome isn't first in line when memory runs out"
-            [ "$(systemctl show muse2api -p NoNewPrivileges --value)" = yes ] || fail "service isn't locked down"
         fi
+        [ "$(systemctl show muse2api -p NoNewPrivileges --value)" = yes ] || fail "service isn't locked down"
         [ "$(api GET /admin/guard | jq .pages_in_use)" = 1 ] || fail "page not counted"
         account="$(jq -r '.[0].id' /tmp/accounts-before)"
         code="$(curl -s -o /tmp/refused -w '%{http_code}' -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{}' "$URL/admin/accounts/$account/open-browser")"

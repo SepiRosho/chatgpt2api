@@ -73,12 +73,13 @@ install_browser() {
 
 # Chrome's own sandbox can't start under this locked-down service (and muse2api only turns it off for
 # some of its pages), so the wrapper always does. Only muse.ai is opened, as an unprivileged user.
+# Don't add --in-process-gpu: it saves about 30 MB, but without a display it can take Chrome down.
 write_wrapper() {  # write_wrapper FILE BINARY; muse2api passes its own flags, these come after them
     cat > "$1" <<EOF
 #!/bin/sh
 echo 900 2>/dev/null > /proc/self/oom_score_adj || :
 exec "$2" "\$@" \\
-    --no-sandbox --disable-extensions --disable-component-update --disable-sync --mute-audio --in-process-gpu \\
+    --no-sandbox --disable-extensions --disable-component-update --disable-sync --mute-audio \\
     --disk-cache-size=52428800 \\
     --disable-features=Translate,BackForwardCache,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess \\
     "--js-flags=--optimize-for-size --max-semi-space-size=2"
@@ -227,9 +228,7 @@ choose_worker() {  # sets WORKER to a binary that matches the checked-out releas
 }
 
 write_unit() {
-    # Ubuntu 24.04 has an AppArmor profile for regular Chrome, and switching to it needs new privileges.
-    local browser="$1" locked=true
-    if [ "$browser" != "$SLIM_BROWSER" ]; then locked=false; fi
+    local browser="$1"
     cat > "$UNIT" <<EOF
 [Unit]
 Description=muse2api - Muse service for chatgpt2api
@@ -261,7 +260,7 @@ ExecStart=$VENV/bin/python -m uvicorn muse_guard:app --host 127.0.0.1 --port $PO
 Restart=always
 RestartSec=3
 LimitNOFILE=65535
-NoNewPrivileges=$locked
+NoNewPrivileges=true
 MemoryHigh=1500M
 MemoryMax=$MEMORY_MAX
 OOMPolicy=continue

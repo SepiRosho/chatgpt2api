@@ -74,12 +74,12 @@ jobs:
           sudo bash deploy/install-muse.sh update
           bash deploy/ci/check.sh switched
       - name: Browser, limits and memory
-        run: bash deploy/ci/check.sh browser
+        run: for _ in 1 2 3; do bash deploy/ci/check.sh browser; done
       - name: Same with regular Chrome instead of the slim browser
         if: matrix.arch == 'amd64' && matrix.prebuilt
         run: |
           sudo MUSE_BROWSER=full bash deploy/install-muse.sh update
-          bash deploy/ci/check.sh browser full
+          for _ in 1 2 3 4 5; do bash deploy/ci/check.sh browser full; done   # its start-up crash was intermittent
           sudo bash deploy/install-muse.sh update
       - name: Update again, then a failed update
         run: |
