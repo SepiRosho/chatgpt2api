@@ -44,6 +44,8 @@ func (h *AIHandler) RegisterRoutes(router *gin.RouterGroup) {
 	router.POST("/chat/completions", h.chat)
 	router.POST("/responses", h.responses)
 	router.POST("/messages", h.messages)
+	router.POST("/messages/count_tokens", h.museOnly)
+	router.POST("/responses/compact", h.museOnly)
 }
 
 func (h *AIHandler) chat(c *gin.Context) {

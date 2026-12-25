@@ -1238,8 +1238,14 @@
         <div class="row">
           <span class="badge badge-sm badge-soft" :class="status.reachable ? 'badge-success' : (status.enabled ? 'badge-error' : '')" x-show="!loading" x-text="statusLabel"></span>
           <button type="button" class="btn btn-sm btn-ghost btn-square tooltip tooltip-bottom" data-tip="刷新" aria-label="刷新" :disabled="busy !== ''" @click="load()"><ui-icon name="refresh-cw" class="icon-sm"></ui-icon></button>
-          <button type="button" class="btn btn-sm" x-show="status.reachable && items.length" :disabled="busy !== ''" @click="keepaliveAll()"><span class="loading loading-spinner loading-xs" x-show="busy === 'keepalive'"></span><ui-icon name="clock-3" class="icon-sm" x-show="busy !== 'keepalive'"></ui-icon>全部保活</button>
-          <button type="button" class="btn btn-sm btn-primary" x-show="status.reachable" @click="openAdd()"><ui-icon name="plus" class="icon-sm"></ui-icon>添加账号</button>
+          <button type="button" class="btn btn-sm" x-show="status.reachable && tab === 'accounts' && items.length" :disabled="busy !== ''" @click="keepaliveAll()"><span class="loading loading-spinner loading-xs" x-show="busy === 'keepalive'"></span><ui-icon name="clock-3" class="icon-sm" x-show="busy !== 'keepalive'"></ui-icon>全部保活</button>
+          <button type="button" class="btn btn-sm" x-show="status.reachable && tab === 'accounts' && supported" :disabled="signIn.open" @click="openSignIn()"><ui-icon name="log-in" class="icon-sm"></ui-icon>浏览器登录</button>
+          <button type="button" class="btn btn-sm btn-primary" x-show="status.reachable && tab === 'accounts'" @click="openAdd()"><ui-icon name="plus" class="icon-sm"></ui-icon>添加账号</button>
+          <button type="button" class="btn btn-sm" x-show="status.reachable && tab === 'proxies' && proxies.length" :disabled="busy !== ''" @click="testAllProxies()"><span class="loading loading-spinner loading-xs" x-show="busy === 'proxy-all'"></span><ui-icon name="activity" class="icon-sm" x-show="busy !== 'proxy-all'"></ui-icon>全部检测</button>
+          <button type="button" class="btn btn-sm" x-show="status.reachable && tab === 'proxies' && proxies.length && items.length" :disabled="busy !== ''" @click="assignProxies()"><ui-icon name="link-2" class="icon-sm"></ui-icon>自动分配</button>
+          <button type="button" class="btn btn-sm btn-primary" x-show="status.reachable && tab === 'proxies'" @click="proxyForm = { open: true, text: '', verify: true, error: '', saving: false }"><ui-icon name="plus" class="icon-sm"></ui-icon>添加代理</button>
+          <button type="button" class="btn btn-sm" x-show="status.reachable && tab === 'service' && engineDirty" @click="undoEngine()">撤销</button>
+          <button type="button" class="btn btn-sm btn-primary" x-show="status.reachable && tab === 'service'" :disabled="!engineDirty || busy !== ''" @click="saveEngine()"><span class="loading loading-spinner loading-xs" x-show="busy === 'engine'"></span>保存</button>
         </div>
       </div>
 
@@ -1253,17 +1259,24 @@
         </div>
       </section>
 
-      <div class="stats-row" x-show="status.reachable" x-cloak>
+      <div class="tabs tabs-border muse-tabs" role="tablist" x-show="status.reachable && supported" x-cloak>
+        <button type="button" role="tab" class="tab" :class="{ 'tab-active': tab === 'accounts' }" @click="tab = 'accounts'">账号</button>
+        <button type="button" role="tab" class="tab" :class="{ 'tab-active': tab === 'proxies' }" @click="tab = 'proxies'">代理池</button>
+        <button type="button" role="tab" class="tab" :class="{ 'tab-active': tab === 'service' }" @click="tab = 'service'">服务</button>
+      </div>
+      <div role="alert" class="alert alert-soft alert-warning" x-show="status.reachable && !loading && !supported" x-cloak><ui-icon name="triangle-alert"></ui-icon><span>当前连接的是旧版 Muse 服务。在服务器上运行 install-muse.sh update 升级后，可使用代理、浏览器登录与服务设置。</span></div>
+
+      <div class="stats-row" x-show="status.reachable && tab === 'accounts'" x-cloak>
         <template x-for="stat in stats" :key="stat.key">
           <div class="chip"><span class="text-muted" x-text="stat.label"></span><span class="num text-strong" x-text="stat.value"></span></div>
         </template>
       </div>
 
-      <section class="panel panel-flush" x-show="status.reachable" x-cloak>
+      <section class="panel panel-flush" x-show="status.reachable && tab === 'accounts'" x-cloak>
         <div class="table-wrap">
           <table class="table table-sm">
             <thead>
-              <tr><th>名称</th><th>状态</th><th>说明</th><th>会话到期</th><th>24h 视频</th><th>额度</th><th>账号代理</th><th>启用</th><th class="col-actions">操作</th></tr>
+              <tr><th>名称</th><th>状态</th><th>会话到期</th><th><span class="row row-xs">今日生图<span class="tooltip tooltip-bottom field-help" data-tip="今天通过本服务用该账号生成的图片数（含兜底），每天北京时间 0 点清零，与号池一致。"><ui-icon name="info" class="icon-sm"></ui-icon></span></span></th><th>24h 视频</th><th>额度</th><th>代理</th><th>启用</th><th class="col-actions">操作</th></tr>
             </thead>
             <tbody>
               <template x-for="item in items" :key="item.id">
@@ -1272,22 +1285,29 @@
                     <div class="text-strong" x-text="item.label || '—'"></div>
                     <div class="text-xs text-subtle mono copyable" title="点击复制" x-text="item.id" @click="$copy(item.id)"></div>
                   </td>
-                  <td class="nowrap"><span class="badge badge-sm badge-soft" :class="stateClass(item)" x-text="stateLabel(item)"></span></td>
-                  <td class="text-muted text-sm muse-note" :title="item.note || ''" x-text="item.note || '—'"></td>
-                  <td class="num text-muted nowrap" x-text="item.expires_at ? $time(item.expires_at * 1000) : '—'"></td>
+                  <td>
+                    <span class="badge badge-sm badge-soft" :class="stateClass(item)" x-text="stateLabel(item)"></span>
+                    <div class="text-muted text-xs muse-note" x-show="item.note" :title="item.note || ''" x-text="item.note"></div>
+                  </td>
+                  <td class="num text-muted nowrap" :title="item.expires_at ? $time(item.expires_at * 1000) : ''" x-text="item.expires_at ? $short(item.expires_at * 1000) : '—'"></td>
+                  <td class="num" x-text="imagesToday(item)"></td>
                   <td class="nowrap">
                     <div class="num" x-text="item.video_24h_count ?? 0"></div>
                     <div class="text-xs text-warning" x-show="item.video_cooldown_until" x-text="'冷却至 ' + $time((item.video_cooldown_until || 0) * 1000)"></div>
                   </td>
-                  <td class="text-sm nowrap" x-text="quotaText(item)"></td>
+                  <td class="text-sm nowrap" :title="quotaTip(item)">
+                    <div x-text="quotaText(item)"></div>
+                    <div class="text-xs text-muted" x-show="extraText(item)" x-text="extraText(item)"></div>
+                  </td>
                   <td class="text-sm mono" :title="item.proxy?.server || ''" x-text="item.proxy?.server ? proxyHost(item.proxy.server) : '—'"></td>
                   <td><input type="checkbox" class="toggle toggle-sm" :checked="item.enabled !== false" :aria-label="item.enabled !== false ? '禁用' : '启用'" @change="patch(item, { enabled: $event.target.checked })"></td>
                   <td class="col-actions nowrap">
-                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="测试会话" aria-label="测试会话" :disabled="busy !== ''" @click="run(item, 'test')"><span class="loading loading-spinner loading-xs" x-show="busy === item.id + ':test'"></span><ui-icon name="activity" class="icon-sm" x-show="busy !== item.id + ':test'"></ui-icon></button>
-                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="查询额度" aria-label="查询额度" :disabled="busy !== ''" @click="run(item, 'quota')"><span class="loading loading-spinner loading-xs" x-show="busy === item.id + ':quota'"></span><ui-icon name="gauge" class="icon-sm" x-show="busy !== item.id + ':quota'"></ui-icon></button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="检查会话" aria-label="检查会话" :disabled="busy !== ''" @click="run(item, 'test')"><span class="loading loading-spinner loading-xs" x-show="busy === item.id + ':test'"></span><ui-icon name="activity" class="icon-sm" x-show="busy !== item.id + ':test'"></ui-icon></button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="查询额度" aria-label="查询额度" x-show="!supported" :disabled="busy !== ''" @click="run(item, 'quota')"><span class="loading loading-spinner loading-xs" x-show="busy === item.id + ':quota'"></span><ui-icon name="gauge" class="icon-sm" x-show="busy !== item.id + ':quota'"></ui-icon></button>
                     <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="解除视频冷却" aria-label="解除视频冷却" x-show="item.video_cooldown_until" :disabled="busy !== ''" @click="run(item, 'clear-cooldown')"><ui-icon name="rotate-ccw" class="icon-sm"></ui-icon></button>
                     <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="编辑" aria-label="编辑" @click="openEdit(item)"><ui-icon name="pencil" class="icon-sm"></ui-icon></button>
-                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip text-danger" data-tip="删除" aria-label="删除" @click="remove(item)"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="更多操作" aria-label="更多操作" x-show="supported" @click="openDetail(item)"><ui-icon name="ellipsis" class="icon-sm"></ui-icon></button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip tooltip-left text-danger" data-tip="删除" aria-label="删除" @click="remove(item)"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
                   </td>
                 </tr>
               </template>
@@ -1296,6 +1316,56 @@
         </div>
         <div class="empty" x-show="!items.length"><ui-icon name="sparkles"></ui-icon><span>还没有 Muse 账号，点击「添加账号」导入浏览器 Cookie。</span></div>
       </section>
+      <!-- 代理池 -->
+      <section class="panel panel-flush" x-show="status.reachable && tab === 'proxies'" x-cloak>
+        <div class="table-wrap">
+          <table class="table table-sm">
+            <thead><tr><th>名称</th><th>地址</th><th>状态</th><th>出口</th><th>使用账号</th><th>启用</th><th class="col-actions">操作</th></tr></thead>
+            <tbody>
+              <template x-for="proxy in proxies" :key="proxy.id">
+                <tr>
+                  <td class="text-strong" x-text="proxy.name"></td>
+                  <td class="mono text-sm" x-text="proxy.server"></td>
+                  <td class="nowrap"><span class="badge badge-sm badge-soft" :class="proxyState(proxy).cls" :title="proxy.status?.message || proxy.status?.error || ''" x-text="proxyState(proxy).text"></span></td>
+                  <td class="text-sm nowrap" x-text="[proxy.status?.exit_ip, proxy.status?.country].filter(Boolean).join(' · ') || '—'"></td>
+                  <td class="num" :title="(proxy.assigned_accounts || []).map((account) => account.label).join('、')" x-text="(proxy.assigned_accounts || []).length"></td>
+                  <td><input type="checkbox" class="toggle toggle-sm" :checked="proxy.enabled" :disabled="busy !== ''" :aria-label="proxy.enabled ? '禁用' : '启用'" @change="proxyCall('proxy-' + proxy.id, proxy.id, { method: 'PATCH', body: { enabled: $event.target.checked } })"></td>
+                  <td class="col-actions nowrap">
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="检测" aria-label="检测" :disabled="busy !== ''" @click="proxyCall('proxy-' + proxy.id, proxy.id + '/test?auto_disable=false', { method: 'POST' })"><span class="loading loading-spinner loading-xs" x-show="busy === 'proxy-' + proxy.id"></span><ui-icon name="activity" class="icon-sm" x-show="busy !== 'proxy-' + proxy.id"></ui-icon></button>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square tooltip tooltip-left text-danger" data-tip="删除" aria-label="删除" :disabled="busy !== ''" @click="removeProxy(proxy)"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <div class="empty" x-show="!proxies.length"><ui-icon name="globe"></ui-icon><span>还没有代理。添加后可分配给账号，并定期检测可用性。</span></div>
+      </section>
+
+      <!-- 服务状态与设置 -->
+      <template x-if="status.reachable && tab === 'service' && engine.values">
+        <div class="vstack">
+          <div role="alert" class="alert alert-soft alert-warning" x-show="engine.guard.error"><ui-icon name="triangle-alert"></ui-icon><span x-text="engine.guard.error" data-no-i18n></span></div>
+          <div class="stats-row">
+            <template x-for="stat in engineStats" :key="stat.label">
+              <div class="chip" :title="stat.tip || ''"><span class="text-muted" x-text="stat.label"></span><span class="num text-strong" :class="stat.cls" x-text="stat.value"></span></div>
+            </template>
+          </div>
+          <p class="text-xs text-muted" x-show="engine.status.browser_fallbacks?.last" x-text="'最近一次改用浏览器：' + $time((engine.status.browser_fallbacks?.last?.at || 0) * 1000) + '；' + (engine.status.browser_fallbacks?.last?.reason || '')"></p>
+          <p class="text-xs text-muted" x-show="engine.guard.last_refusal" x-text="'最近一次拒绝打开浏览器：' + engine.guard.last_refusal"></p>
+          <div>
+            <template x-for="field in engineFields" :key="field.key">
+              <div class="setting-row">
+                <div class="setting-text"><div class="setting-name" x-text="field.label"></div><p class="setting-desc" x-text="field.desc"></p></div>
+                <div>
+                  <template x-if="field.unit !== undefined"><label class="input input-sm"><input type="number" class="num" :min="field.min" :max="field.max" :aria-label="field.label" x-model.number="engine.values[field.key]"><span class="text-subtle" x-text="field.unit"></span></label></template>
+                  <template x-if="field.unit === undefined"><div class="tabs tabs-box tabs-sm segmented"><template x-for="[value, label] in onOff"><button type="button" class="tab" :class="{ 'tab-active': engine.values[field.key] === value }" @click="engine.values[field.key] = value" x-text="label"></button></template></div></template>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
       <div class="center-fill" x-show="loading"><span class="loading loading-spinner loading-sm"></span></div>
 
       <dialog class="modal" x-effect="form.open ? $el.showModal() : $el.close()" @close="form.open = false">
@@ -1309,16 +1379,100 @@
             <label class="field-label" for="muse-cookie"><span x-text="form.id ? '更新 Cookie（可选）' : 'Cookie'"></span><span class="tooltip tooltip-right field-help" data-tip="在已登录 muse.ai 的浏览器中复制请求头里的 Cookie（整行粘贴即可），需包含 hatch_sess 等登录 Cookie。也可以粘贴 JSON 格式的 Cookie 导出。"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
             <textarea id="muse-cookie" class="textarea textarea-sm mono" rows="4" x-model="form.cookie" placeholder="hatch_sess=...; hatch_vml=...; ..."></textarea>
           </div>
-          <div class="field">
+          <div class="field" x-show="proxies.length">
+            <span class="field-label">代理池</span>
+            <ui-select class="block" aria-label="代理池" x-model="form.pool">
+              <option value="">不从代理池选择</option>
+              <template x-for="proxy in proxies.filter((entry) => entry.enabled)" :key="proxy.id"><option :value="proxy.id" x-text="proxy.name"></option></template>
+            </ui-select>
+          </div>
+          <div class="field" x-show="!form.pool">
             <label class="field-label" for="muse-proxy">代理（可选）</label>
             <input id="muse-proxy" class="input input-sm mono" x-model="form.proxy" placeholder="http://user:pass@host:port 或 socks5://host:port">
             <span class="field-hint text-xs text-muted" x-show="form.id && form.hadProxy">清空即为不使用代理；更换服务器或用户名时需重新填写密码。</span>
           </div>
+          <label class="check-row" x-show="form.id && supported"><input type="checkbox" class="checkbox checkbox-sm" x-model="form.video">允许该账号生成视频<span class="tooltip tooltip-right field-help" data-tip="视频消耗的周额度远高于图片。关闭后该账号只用于对话和图片。"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
           <span class="field-error" x-show="form.error" x-text="form.error" data-no-i18n></span>
           <div class="alert alert-warning text-sm" x-show="form.warning" x-text="form.warning" data-no-i18n></div>
           <div class="modal-action">
             <button type="button" class="btn btn-sm" @click="form.open = false">取消</button>
             <button type="submit" class="btn btn-sm btn-primary" :disabled="(!form.id && !form.cookie.trim()) || form.saving"><span class="loading loading-spinner loading-xs" x-show="form.saving"></span>保存</button>
+          </div>
+        </form>
+        <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
+      </dialog>
+
+      <!-- 账号详情与更多操作 -->
+      <dialog class="modal" x-effect="detail ? $el.showModal() : $el.close()" @close="detail = null">
+        <div class="modal-box vstack">
+          <template x-if="detail">
+            <div class="vstack">
+              <h3 class="modal-title" x-text="detail.label || detail.id"></h3>
+              <dl class="muse-detail">
+                <dt>登录有效期</dt><dd class="num" x-text="detail.sess_expires_at ? $time(detail.sess_expires_at * 1000) : '—'"></dd>
+                <dt>免密续签</dt><dd x-text="detail.one_tap_ready ? '可用，临期自动续签' : '不可用，到期后需重新登录'"></dd>
+                <dt>额度</dt><dd><span x-text="quotaText(detail)"></span><br><span class="text-xs text-muted" x-text="quotaTip(detail)"></span></dd>
+                <dt>近 7 天视频</dt><dd class="num" x-text="(detail.video_7d_count ?? 0) + ' 个 · ' + (detail.video_7d_sec ?? 0) + ' 秒'"></dd>
+                <dt>进行中任务</dt><dd class="num" x-text="(engine.guard.account_jobs?.[detail.id] ?? 0) + ' / ' + (engine.guard.settings?.account_slots ?? 1)"></dd>
+                <dt>邀请码</dt>
+                <dd>
+                  <span class="mono copyable" title="点击复制" x-show="detail.invite?.code" x-text="detail.invite?.code" @click="$copy(detail.invite.code)"></span>
+                  <span class="text-xs text-muted" x-show="detail.invite?.code" x-text="'剩余 ' + (detail.invite?.uses_remaining ?? 0) + ' 次'"></span>
+                  <button type="button" class="btn btn-ghost btn-xs" x-show="!detail.invite?.code" :disabled="busy !== ''" @click="loadInvite()"><span class="loading loading-spinner loading-xs" x-show="busy === 'invite'"></span>获取</button>
+                </dd>
+              </dl>
+              <div class="row muse-actions">
+                <button type="button" class="btn btn-sm" @click="openSignIn(detail)"><ui-icon name="log-in" class="icon-sm"></ui-icon>重新登录</button>
+                <button type="button" class="btn btn-sm" @click="openSignIn(detail, true)"><ui-icon name="external-link" class="icon-sm"></ui-icon>打开 muse.ai</button>
+                <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="busy !== ''" @click="resetWorkspace(detail)"><span class="loading loading-spinner loading-xs" x-show="busy === 'reset'"></span><ui-icon name="rotate-ccw" class="icon-sm" x-show="busy !== 'reset'"></ui-icon>重置工作区</button>
+              </div>
+            </div>
+          </template>
+          <div class="modal-action"><button type="button" class="btn btn-sm" @click="detail = null">关闭</button></div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
+      </dialog>
+
+      <!-- 浏览器登录 -->
+      <dialog class="modal" x-effect="signIn.open ? $el.showModal() : $el.close()" @close="closeSignIn()">
+        <form class="modal-box vstack" @submit.prevent="startSignIn()">
+          <h3 class="modal-title" x-text="signIn.browse ? '打开 muse.ai' : (signIn.account ? '重新登录 Muse 账号' : '浏览器登录')"></h3>
+          <p class="text-sm text-muted" x-text="signIn.browse ? '在新窗口中以该账号打开 muse.ai，浏览器运行在服务器上。用完请关闭，以释放内存。' : '在新窗口中登录 muse.ai，浏览器运行在服务器上。登录成功后账号会自动保存，无需复制 Cookie。'"></p>
+          <div class="field" x-show="!signIn.account">
+            <label class="field-label" for="muse-signin-label">名称</label>
+            <input id="muse-signin-label" class="input input-sm" x-model="signIn.label" placeholder="用于区分账号，例如邮箱" :disabled="signIn.session !== ''">
+          </div>
+          <div class="field" x-show="!signIn.account && proxies.length">
+            <span class="field-label">代理池</span>
+            <ui-select class="block" aria-label="代理池" x-model="signIn.pool">
+              <option value="">不使用代理</option>
+              <template x-for="proxy in proxies.filter((entry) => entry.enabled)" :key="proxy.id"><option :value="proxy.id" x-text="proxy.name"></option></template>
+            </ui-select>
+          </div>
+          <div class="row text-sm" x-show="signIn.state"><span class="loading loading-spinner loading-xs" x-show="signIn.active"></span><span x-text="signInText"></span><a class="link" x-show="signIn.active && signIn.url" :href="signIn.url" target="_blank" rel="noreferrer">打开窗口</a></div>
+          <span class="field-error" x-show="signIn.error" x-text="signIn.error" data-no-i18n></span>
+          <div class="modal-action">
+            <button type="button" class="btn btn-sm" @click="signIn.open = false" x-text="signIn.active ? '结束' : '关闭窗口'"></button>
+            <button type="submit" class="btn btn-sm btn-primary" x-show="!signIn.active" :disabled="signIn.starting"><span class="loading loading-spinner loading-xs" x-show="signIn.starting"></span>打开窗口</button>
+          </div>
+        </form>
+        <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
+      </dialog>
+
+      <!-- 添加代理 -->
+      <dialog class="modal" x-effect="proxyForm.open ? $el.showModal() : $el.close()" @close="proxyForm.open = false">
+        <form class="modal-box vstack" @submit.prevent="addProxies()">
+          <h3 class="modal-title">添加代理</h3>
+          <div class="field">
+            <label class="field-label" for="muse-proxies">代理地址</label>
+            <textarea id="muse-proxies" class="textarea textarea-sm mono" rows="6" x-model="proxyForm.text" placeholder="http://user:pass@host:port&#10;socks5://host:port"></textarea>
+            <span class="text-xs text-muted">每行一个，支持 HTTP 与 SOCKS5。</span>
+          </div>
+          <label class="check-row"><input type="checkbox" class="checkbox checkbox-sm" x-model="proxyForm.verify">添加后立即检测，并停用不可用的代理</label>
+          <span class="field-error" x-show="proxyForm.error" x-text="proxyForm.error" data-no-i18n></span>
+          <div class="modal-action">
+            <button type="button" class="btn btn-sm" @click="proxyForm.open = false">取消</button>
+            <button type="submit" class="btn btn-sm btn-primary" :disabled="!proxyForm.text.trim() || proxyForm.saving"><span class="loading loading-spinner loading-xs" x-show="proxyForm.saving"></span>添加</button>
           </div>
         </form>
         <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
@@ -1803,7 +1957,7 @@
                     <input class="input input-sm mono" x-model="config.muse.fallback_model" placeholder="muse-image-2.0">
                   </div>
                   <div class="setting-row" x-show="config.muse.image_fallback">
-                    <div class="setting-text"><div class="setting-name">兜底并发</div><p class="setting-desc">同时交给 Muse 生成的兜底图片数，其余在队列中等待。Muse 服务默认同时只处理 2 个任务。</p></div>
+                    <div class="setting-text"><div class="setting-name">兜底并发</div><p class="setting-desc">同时交给 Muse 生成的兜底图片数，其余在队列中等待。实际速度取决于 Muse 账号数与单账号并发。</p></div>
                     <label class="input input-sm"><input type="number" min="1" max="16" class="num" x-model.number="config.muse.fallback_concurrency"><span class="text-subtle">个</span></label>
                   </div>
                   <div class="setting-row" x-show="config.muse.image_fallback">

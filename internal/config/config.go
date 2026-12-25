@@ -53,7 +53,7 @@ func (m *MuseSettings) validate() error {
 		return errors.New("muse.fallback_model must be a Muse image model, e.g. muse-image-2.0")
 	}
 	if m.FallbackConcurrency <= 0 {
-		m.FallbackConcurrency = 2
+		m.FallbackConcurrency = 4
 	}
 	m.FallbackConcurrency = min(m.FallbackConcurrency, 16)
 	if m.FallbackQueueSize <= 0 {

@@ -64,8 +64,9 @@ func newMuseGateway(t *testing.T, fake http.HandlerFunc) *museGateway {
 	api := engine.Group("/api")
 	NewTaskHandler(tasks, nil, images, cfg).RegisterRoutes(api)
 	NewPoolStatusHandler(accounts).RegisterRoutes(api)
-	RegisterMuseAdmin(engine.Group("/api", Admin), cfg, ai.Muse, ai.FallbackStats)
+	RegisterMuseAdmin(engine.Group("/api", Admin), cfg, ai.Muse, ai.MuseStats)
 	RegisterPublicVideos(engine)
+	RegisterMuseViewer(engine, cfg, ai.Muse)
 	return &museGateway{engine, cfg, tasks, sidecar}
 }
 
@@ -402,4 +403,85 @@ func TestMuseUpstreamUnauthorizedBecomes502(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	g.call(t, 502, "POST", "/v1/chat/completions", `{"model":"muse-spark","messages":[{"role":"user","content":"hi"}]}`)
+}
+
+func TestMuseSidecarAdminAllowlist(t *testing.T) {
+	var seen []string
+	g := newMuseGateway(t, func(w http.ResponseWriter, r *http.Request) { seen = append(seen, r.URL.Path); fmt.Fprint(w, "{}") })
+	admin := []string{"User", "admin"}
+	for _, p := range []string{"guard", "runtime-settings", "proxies", "proxies/test-all", "guided-login/start", "accounts/a/reset-vm"} {
+		g.call(t, 200, "POST", "/api/muse/admin/"+p, "{}", admin...)
+		g.call(t, 403, "POST", "/api/muse/admin/"+p, "{}")
+	}
+	allowed := len(seen)
+	for _, p := range []string{"apikey", "apikey/rotate", "auth/setup", "repo/push", "tunnel/start", "cli-tools", "auto-import/start", "update/upgrade", "proxies/../apikey"} {
+		g.call(t, 404, "POST", "/api/muse/admin/"+p, "{}", admin...)
+	}
+	if len(seen) != allowed {
+		t.Fatalf("blocked paths reached the sidecar: %v", seen[allowed:])
+	}
+}
+
+func TestMuseViewerNeedsTokenAndHidesCredentials(t *testing.T) {
+	sidecar := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			t.Error("panel credentials reached the sidecar")
+		}
+		if r.URL.Query().Get("token") == "html" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, "<html><head></head><body>view</body></html>")
+			return
+		}
+		fmt.Fprint(w, r.URL.Path+"?"+r.URL.RawQuery)
+	}))
+	defer sidecar.Close()
+	g := newMuseGateway(t, func(http.ResponseWriter, *http.Request) {})
+	g.cfg.Muse.BaseURL = sidecar.URL
+	front := httptest.NewServer(g)
+	defer front.Close()
+	get := func(path string) (int, string) {
+		req, _ := http.NewRequest("GET", front.URL+path, nil)
+		req.Header.Set("Cookie", "a=b")
+		req.Header.Set("Authorization", "Bearer admin-key")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	if code, body := get("/guided-login/0123456789ab?token=x"); code != 200 || body != "/guided-login/0123456789ab?token=x" {
+		t.Fatal(code, body)
+	}
+	resp, err := http.Get(front.URL + "/guided-login/0123456789ab?token=html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.HasPrefix(csp, "sandbox ") || strings.Contains(csp, "allow-same-origin") {
+		t.Fatalf("viewer page must be sandboxed away from the panel, got %q", csp)
+	}
+	if !strings.Contains(string(page), `muse2api_lang:"en"`) || !strings.HasSuffix(string(page), "<body>view</body></html>") {
+		t.Fatal(string(page))
+	}
+	for _, p := range []string{"/guided-login/0123456789ab", "/guided-login/not-hex?token=x"} {
+		if code, _ := get(p); code != 404 {
+			t.Fatalf("%s = %d", p, code)
+		}
+	}
+	g.cfg.Muse.Enabled = false
+	if code, _ := get("/guided-login/0123456789ab?token=x"); code != 404 {
+		t.Fatal("viewer open while Muse is disabled")
+	}
+}
+
+func TestMuseOnlyEndpoints(t *testing.T) {
+	g := newMuseGateway(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"path":%q}`, r.URL.Path) })
+	if got := decodedMuse(t, g.call(t, 200, "POST", "/v1/messages/count_tokens", `{"model":"muse-spark","messages":[]}`)); got["path"] != "/v1/messages/count_tokens" {
+		t.Fatal(got)
+	}
+	g.call(t, 200, "POST", "/v1/responses/compact", `{"model":"muse-spark"}`)
+	g.call(t, 400, "POST", "/v1/responses/compact", `{"model":"gpt-5"}`)
 }

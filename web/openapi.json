@@ -1218,6 +1218,90 @@
           }
         }
       }
+    },
+    "/v1/messages/count_tokens": {
+      "post": {
+        "summary": "Count tokens of an Anthropic-style request (Muse models only)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "model"
+                ],
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "description": "A Muse model, e.g. muse-spark."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "unsupported_model for non-Muse models, muse_disabled when Muse is off"
+          }
+        },
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/v1/responses/compact": {
+      "post": {
+        "summary": "Compact a Responses conversation (Muse models only)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "model"
+                ],
+                "properties": {
+                  "model": {
+                    "type": "string",
+                    "description": "A Muse model, e.g. muse-spark."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "unsupported_model for non-Muse models, muse_disabled when Muse is off"
+          }
+        },
+        "tags": [
+          "Chat"
+        ]
+      }
     }
   },
   "components": {
@@ -2208,6 +2292,10 @@
                     "note": {
                       "type": "string",
                       "description": "Admin only."
+                    },
+                    "images_today": {
+                      "type": "integer",
+                      "description": "Images this Muse account made through this service today (resets at midnight Beijing time), including fallbacks."
                     }
                   }
                 }

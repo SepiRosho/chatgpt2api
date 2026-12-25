@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"log"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/basketikun/chatgpt2api/internal/muse"
+	"github.com/basketikun/chatgpt2api/internal/repository"
 )
 
 func (s *TaskService) MuseImage(model string) *muse.Client {
@@ -58,7 +60,7 @@ func (s *AIService) museImages(ctx context.Context, r ImageRequest, log *CallLog
 func (s *AIService) museImage(ctx context.Context, r ImageRequest, model string) (ImageResult, error) {
 	req := muse.ImageCall{Prompt: r.Prompt, Model: model, Size: r.Size, AspectRatio: r.AspectRatio, Images: r.Images}
 	call, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	data, revised, err := s.Muse.GenerateImage(call, req)
+	made, err := s.Muse.GenerateImage(call, req)
 	cancel()
 	if err != nil {
 		failure := &ImageError{Err: err, Status: http.StatusBadGateway, Code: "muse_unavailable", AccountEmail: "muse"}
@@ -72,14 +74,36 @@ func (s *AIService) museImage(ctx context.Context, r ImageRequest, model string)
 		}
 		return ImageResult{}, failure
 	}
-	if data, err = asPNG(data); err != nil {
+	s.countMuseImage(made.Account)
+	data, err := asPNG(made.Data)
+	if err != nil {
 		return ImageResult{}, &ImageError{Err: fmt.Errorf("Muse returned an unreadable image: %w", err), Status: http.StatusBadGateway, Code: "muse_error", AccountEmail: "muse"}
 	}
 	stored, err := s.images.Save(ctx, data, r.BaseURL, r.Prompt)
 	if err != nil {
 		return ImageResult{}, &ImageError{Err: err, Status: 500, Code: "image_save_failed"}
 	}
-	return ImageResult{B64: base64.StdEncoding.EncodeToString(data), URL: stored.URL, Rel: stored.Rel, Local: stored.Storage != "webdav", RevisedPrompt: defaultString(revised, r.Prompt), Provider: "muse"}, nil
+	return ImageResult{B64: base64.StdEncoding.EncodeToString(data), URL: stored.URL, Rel: stored.Rel, Local: stored.Storage != "webdav", RevisedPrompt: defaultString(made.Revised, r.Prompt), Provider: "muse"}, nil
+}
+
+// countMuseImage adds one image to the account's count for today; failing to count never fails the image.
+func (s *AIService) countMuseImage(account string) {
+	if err := s.accounts.repo.AddMuseImage(context.Background(), account, repository.ShanghaiDay(time.Now())); err != nil {
+		log.Printf("counting Muse image: %v", err)
+	}
+}
+
+// MuseStats is what the admin status endpoint reports about Muse beyond the sidecar itself.
+func (s *AIService) MuseStats(ctx context.Context) map[string]any {
+	stats := map[string]any{"fallback": s.FallbackStats()}
+	if counts, err := s.accounts.repo.MuseImages(ctx, repository.ShanghaiDay(time.Now())); err == nil {
+		total := 0
+		for _, n := range counts {
+			total += n
+		}
+		stats["images_today"] = map[string]any{"total": total, "by_account": counts}
+	}
+	return stats
 }
 
 // fallbackQueue limits ChatGPT-to-Muse image fallbacks: at most FallbackConcurrency run at once and

@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +38,72 @@ func allowMuse(c *gin.Context, client *muse.Client, pin any) bool {
 	}
 	return true
 }
+
+// museOnly serves endpoints that exist for Muse models only (token counting, compaction).
+func (h *AIHandler) museOnly(c *gin.Context) {
+	var body map[string]any
+	if err := c.ShouldBindJSON(&body); err != nil {
+		writeError(c, 400, err)
+		return
+	}
+	if !h.museText(c, body) {
+		museError(c, 400, "unsupported_model", "This endpoint is only available for Muse models")
+	}
+}
+
+// RegisterMuseViewer exposes the sidecar's browser sign-in window: one page and its WebSocket.
+// Both need the random token issued when an admin starts a sign-in; the sidecar checks it.
+func RegisterMuseViewer(engine *gin.Engine, cfg *config.Config, client *muse.Client) {
+	view := func(c *gin.Context) {
+		session := c.Param("session")
+		target, err := url.Parse(cfg.MuseConfig().BaseURL)
+		if !client.Enabled() || err != nil || !viewerSession.MatchString(session) || c.Query("token") == "" {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		proxy := &httputil.ReverseProxy{
+			Rewrite: func(r *httputil.ProxyRequest) {
+				r.SetURL(target)
+				r.Out.Host = target.Host
+				// The token is the only credential the sidecar should see.
+				r.Out.Header.Del("Authorization")
+				r.Out.Header.Del("Cookie")
+				r.Out.Header.Del("Origin")
+				r.Out.Header.Del("Accept-Encoding")
+			},
+			ModifyResponse: isolateViewer,
+			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) },
+		}
+		proxy.ServeHTTP(c.Writer, c.Request)
+	}
+	engine.GET("/guided-login/:session", view)
+	engine.GET("/admin/guided-login/ws/:session", view)
+}
+
+// isolateViewer sandboxes the sidecar's page. It is served from the panel's own address, so without
+// this its script could read the admin key the panel keeps in localStorage. The sandbox takes its
+// storage away; the stand-in below keeps the page working and makes it start in English.
+func isolateViewer(resp *http.Response) error {
+	resp.Header.Set("Referrer-Policy", "no-referrer")
+	if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		return nil
+	}
+	resp.Header.Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-modals")
+	page, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	resp.Body.Close()
+	if err != nil {
+		return err
+	}
+	page = bytes.Replace(page, []byte("<head>"), []byte("<head>"+viewerStorage), 1)
+	resp.Body = io.NopCloser(bytes.NewReader(page))
+	resp.ContentLength = int64(len(page))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(page)))
+	return nil
+}
+
+const viewerStorage = `<script>{const kept={muse2api_lang:"en"};Object.defineProperty(window,"localStorage",{value:{getItem:k=>kept[k]??null,setItem:(k,v)=>{kept[k]=String(v)},removeItem:k=>{delete kept[k]}}})}</script>`
+
+var viewerSession = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
 
 func imagePin(c *gin.Context, tasks *service.TaskService, model string, pin any) bool {
 	if client := tasks.MuseImage(model); client != nil {
@@ -117,13 +186,15 @@ func forwardMuse(c *gin.Context, client *muse.Client, path string, body io.Reade
 	return resp.StatusCode, err
 }
 
-// fallbackStats, when set, reports the ChatGPT-to-Muse image fallback queue on /muse/status.
-func RegisterMuseAdmin(router *gin.RouterGroup, cfg *config.Config, client *muse.Client, fallbackStats func() map[string]any) {
+// stats, when set, adds its fields (fallback queue, images made today) to /muse/status.
+func RegisterMuseAdmin(router *gin.RouterGroup, cfg *config.Config, client *muse.Client, stats func(context.Context) map[string]any) {
 	router.GET("/muse/status", func(c *gin.Context) {
 		settings := cfg.MuseConfig()
 		result := gin.H{"enabled": settings.Enabled, "base_url": settings.BaseURL, "reachable": false, "accounts": 0, "error": ""}
-		if fallbackStats != nil {
-			result["fallback"] = fallbackStats()
+		if stats != nil {
+			for key, value := range stats(c.Request.Context()) {
+				result[key] = value
+			}
 		}
 		if settings.Enabled {
 			ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
@@ -145,7 +216,9 @@ func RegisterMuseAdmin(router *gin.RouterGroup, cfg *config.Config, client *muse
 			return
 		}
 		switch first {
-		case "accounts", "keepalive", "status", "generation-queue", "tasks", "quota":
+		// Left out on purpose: apikey, auth, repo, tunnel, cli-tools and auto-import. They would let
+		// the panel change the sidecar's key or code, expose it to the internet or edit server files.
+		case "accounts", "keepalive", "status", "generation-queue", "tasks", "quota", "guard", "runtime-settings", "proxies", "guided-login":
 		case "update":
 			if path != "/update/check" || c.Request.Method != "GET" {
 				c.Status(404)

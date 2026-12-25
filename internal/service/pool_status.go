@@ -98,13 +98,17 @@ func (s *AccountService) PoolStatus(ctx context.Context, admin bool) (PoolStatus
 	if s.proxy != nil && s.proxy.config != nil {
 		client := muse.NewClient(s.proxy.config)
 		if client.Enabled() {
-			result.Muse = musePool(ctx, client, admin)
+			today, err := s.repo.MuseImages(ctx, repository.ShanghaiDay(now))
+			if err != nil {
+				return PoolStatus{}, err
+			}
+			result.Muse = musePool(ctx, client, admin, today)
 		}
 	}
 	return result, nil
 }
 
-func musePool(ctx context.Context, client *muse.Client, admin bool) map[string]any {
+func musePool(ctx context.Context, client *muse.Client, admin bool, today map[string]int) map[string]any {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	accounts, err := client.Accounts(ctx)
@@ -130,7 +134,8 @@ func musePool(ctx context.Context, client *muse.Client, admin bool) map[string]a
 			status = "cooling_down"
 		}
 		counts[status]++
-		entry := map[string]any{"id": a["id"], "status": status, "video_24h_count": a["video_24h_count"], "video_cooldown_until": a["video_cooldown_until"]}
+		id, _ := a["id"].(string)
+		entry := map[string]any{"id": a["id"], "status": status, "images_today": today[id], "video_24h_count": a["video_24h_count"], "video_cooldown_until": a["video_cooldown_until"]}
 		if admin {
 			entry["label"], entry["note"] = a["label"], a["note"]
 		}

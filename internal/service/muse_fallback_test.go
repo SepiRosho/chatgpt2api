@@ -37,7 +37,7 @@ func newFallbackAI(t *testing.T, fallback bool) (*AIService, *atomic.Int32) {
 			t.Errorf("unexpected sidecar call %s %v", r.URL.Path, body)
 		}
 		calls.Add(1)
-		json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"b64_json": encoded}}})
+		json.NewEncoder(w).Encode(map[string]any{"account": "acc1", "data": []map[string]any{{"b64_json": encoded}}})
 	}))
 	t.Cleanup(sidecar.Close)
 	repo, err := repository.Open("sqlite:///" + filepath.Join(t.TempDir(), "test.db"))
@@ -71,6 +71,10 @@ func TestImageFallbackToMuseWhenChatGPTFails(t *testing.T) {
 		if r.Provider != "muse" || r.URL == "" || !r.Local {
 			t.Fatalf("fallback result %+v", r)
 		}
+	}
+	today := ai.MuseStats(context.Background())["images_today"].(map[string]any)
+	if today["total"] != 2 || today["by_account"].(map[string]int)["acc1"] != 2 {
+		t.Fatalf("images today %v, want 2 on acc1", today)
 	}
 	if stats := ai.FallbackStats(); stats["served"] != int64(2) || stats["running"] != 0 {
 		t.Fatalf("stats %v", stats)

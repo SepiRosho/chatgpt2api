@@ -50,9 +50,9 @@ func TestClient(t *testing.T) {
 	if calls.Load() != 1 || !client.IsImageModel("alias-image") || !client.IsVideoModel("MuSe-Video") || client.IsMuseModel("gpt-image") {
 		t.Fatal("model cache or routing")
 	}
-	data, prompt, err := client.GenerateImage(ctx, ImageCall{Images: [][]byte{[]byte("one"), []byte("two")}})
-	if err != nil || string(data) != "abc" || prompt != "edited" {
-		t.Fatal(string(data), prompt, err)
+	img, err := client.GenerateImage(ctx, ImageCall{Images: [][]byte{[]byte("one"), []byte("two")}})
+	if err != nil || string(img.Data) != "abc" || img.Revised != "edited" {
+		t.Fatal(img, err)
 	}
 	var e *Error
 	if _, err = client.Accounts(ctx); !errors.As(err, &e) || e.Status != 401 || e.Message != "bad key" {

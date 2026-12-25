@@ -1,0 +1,88 @@
+name: Muse installer
+
+# Runs deploy/install-muse.sh on real Ubuntu machines: a failed switch, the switch from the older
+# czg-based install, and updates. No Muse account is used. The tested workers are kept as artifacts.
+on:
+  workflow_dispatch:
+  push:
+    paths: ["deploy/**", ".github/workflows/muse-installer.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, os: ubuntu-22.04, target: x86_64-unknown-linux-musl }
+          - { arch: arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Build the static connection worker
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          tag="$(git ls-remote --tags --refs https://github.com/HadesDev99/muse2api.git 'v*' | sed 's#.*refs/tags/##' | sort -V | tail -n1)"
+          git clone -q --depth 1 --branch "$tag" https://github.com/HadesDev99/muse2api.git src
+          mkdir out
+          git -C src rev-parse HEAD:rust-worker/src > out/worker-source.txt
+          cp src/LICENSE out/LICENSE-muse2api.txt
+          cd src/rust-worker && cargo build --release --locked --target ${{ matrix.target }}
+          cp target/${{ matrix.target }}/release/muse-noise-worker ../../out/muse-noise-worker-${{ matrix.arch }}
+          file ../../out/muse-noise-worker-${{ matrix.arch }} | tee /dev/stderr | grep -qE 'statically linked|static-pie'
+      - uses: actions/upload-artifact@v4
+        with: { name: "worker-${{ matrix.arch }}", path: out }
+
+  install:
+    needs: worker
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, arch: amd64, prebuilt: true }
+          - { os: ubuntu-24.04, arch: amd64, prebuilt: true }
+          - { os: ubuntu-24.04, arch: amd64, prebuilt: false }
+          - { os: ubuntu-24.04-arm, arch: arm64, prebuilt: true }
+    name: install (${{ matrix.os }}, ${{ matrix.prebuilt && 'prebuilt worker' || 'worker built on the machine' }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: python3 -m unittest deploy/test_muse_guard.py
+      - if: matrix.prebuilt
+        uses: actions/download-artifact@v4
+        with: { name: "worker-${{ matrix.arch }}", path: deploy/muse }
+      - name: Set up the older czg-based service with two accounts
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /opt/chatgpt2api && echo "PORT=3000" | sudo tee /opt/chatgpt2api/chatgpt2api.env >/dev/null
+          git show 3511c6f:deploy/install-muse.sh > /tmp/install-czg.sh
+          sudo bash /tmp/install-czg.sh
+          bash deploy/ci/check.sh czg-accounts
+      - name: A broken new version must bring czg back
+        run: |
+          set -euo pipefail
+          cp -r deploy /tmp/broken && echo 'raise SystemExit("broken on purpose")' > /tmp/broken/muse_guard.py
+          if sudo bash /tmp/broken/install-muse.sh update; then echo "the broken version was accepted"; exit 1; fi
+          bash deploy/ci/check.sh czg-restored
+      - name: Switch to HadesDev99
+        run: |
+          sudo bash deploy/install-muse.sh update
+          bash deploy/ci/check.sh switched
+      - name: Browser, limits and memory
+        run: bash deploy/ci/check.sh browser
+      - name: Update again, then a failed update
+        run: |
+          set -euo pipefail
+          sudo bash deploy/install-muse.sh update | tee /tmp/again && grep -q "was not restarted" /tmp/again
+          if sudo bash /tmp/broken/install-muse.sh update; then echo "the broken version was accepted"; exit 1; fi
+          bash deploy/ci/check.sh switched
+          sudo bash deploy/install-muse.sh status | sed 's/m2a_[0-9a-f]*/m2a_…/'
+      - if: failure()
+        run: |
+          sudo systemctl status muse2api --no-pager || true
+          sudo journalctl -u muse2api -n 80 --no-pager || true

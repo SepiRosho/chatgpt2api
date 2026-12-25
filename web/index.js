@@ -2743,13 +2743,42 @@ Alpine.data("keys", () => ({
 }));
 
 /* ---------- 页面：muse ---------- */
+/** Muse 服务设置：guard 为浏览器与并发限制（muse_guard），其余为 muse2api 运行时设置。unit 缺省表示开关。 */
+const MUSE_ENGINE_FIELDS = [
+  { key: "account_slots", guard: true, min: 1, max: 8, unit: "个", label: "单账号并发", desc: "同一账号同时进行的任务数。越大越快，周额度也消耗得越快。" },
+  { key: "max_concurrency", min: 1, max: 1000, unit: "个", label: "总并发", desc: "全部账号同时进行的任务数上限，超出的排队等待。" },
+  { key: "browser_pages", guard: true, min: 0, max: 8, unit: "个", label: "浏览器页面上限", desc: "直连 Muse 失败时才会打开浏览器页面，每个约占 400–500 MB 内存。达到上限后其余请求排队，0 表示完全不用浏览器（浏览器登录也不可用）。" },
+  { key: "min_free_mb", guard: true, min: 0, max: 65536, unit: "MB", label: "浏览器所需空闲内存", desc: "服务器空闲内存低于该值时不打开浏览器，避免内存耗尽。" },
+  { key: "browser_wait", guard: true, min: 5, max: 600, unit: "秒", label: "浏览器排队时长", desc: "等待空闲页面的最长时间，超时后该请求失败。" },
+  { key: "image_timeout", min: 10, max: 600, unit: "秒", label: "图片超时", desc: "单张图片生成的最长时间。" },
+  { key: "video_timeout", min: 10, max: 1800, unit: "秒", label: "视频超时", desc: "单个视频生成的最长时间。" },
+  { key: "chat_timeout", min: 10, max: 900, unit: "秒", label: "对话超时", desc: "单次对话的最长时间。" },
+  { key: "queue_timeout", min: 0, max: 86400, unit: "秒", label: "排队超时", desc: "等待空闲账号的最长时间，0 表示不限。" },
+  { key: "busy_retries", min: 0, max: 10, unit: "次", label: "过载重试", desc: "Muse 提示服务繁忙时的重试次数。" },
+  { key: "video_hedge", label: "视频双路竞速", desc: "Muse 过载时用两个账号同时生成同一视频，取先完成的一个。更快，但会多消耗额度。" },
+  { key: "auto_delete_threads", label: "自动删除会话", desc: "任务完成后删除 muse.ai 上留下的会话记录。" },
+  { key: "keepalive_disabled_accounts", label: "为禁用账号保活", desc: "禁用的账号也定期续期登录，之后可直接启用。" },
+  { key: "media_retention_days", min: 0, max: 365, unit: "天", label: "Muse 服务文件保存时长", desc: "Muse 服务自己保留的图片和视频副本，图库中的文件不受影响。0 表示永久保留。" },
+];
+const SIGN_IN_ACTIVE = ["starting", "waiting_login", "browsing", "saving"];
+
 /** Muse 号池：账号由 Muse 服务（muse2api）管理，这里通过 /api/muse/admin/* 转发调用。 */
 Alpine.data("muse", () => ({
   status: { enabled: false, reachable: false, error: "" },
   items: [],
   loading: true,
   busy: "",
-  form: { open: false, id: "", label: "", cookie: "", proxy: "", hadProxy: false, error: "", warning: "", saving: false },
+  tab: "accounts",
+  /** 新版服务（含 muse_guard）才有代理池、浏览器登录与服务设置。 */
+  supported: false,
+  proxies: [],
+  detail: null,
+  engine: { status: {}, guard: {}, values: null, saved: null, update: null },
+  engineFields: MUSE_ENGINE_FIELDS,
+  onOff: [[true, "开启"], [false, lang === "en" ? "Off" : "关闭"]],
+  form: { open: false, id: "", label: "", cookie: "", proxy: "", pool: "", video: true, hadProxy: false, error: "", warning: "", saving: false },
+  proxyForm: { open: false, text: "", verify: true, error: "", saving: false },
+  signIn: { open: false, account: "", browse: false, label: "", pool: "", session: "", url: "", state: "", active: false, starting: false, error: "" },
 
   async init() {
     await this.load();
@@ -2761,6 +2790,7 @@ Alpine.data("muse", () => ({
       if (this.status.reachable) {
         const data = await api("/api/muse/admin/accounts");
         this.items = Array.isArray(data?.accounts) ? data.accounts : [];
+        await this.loadService();
       } else {
         this.items = [];
       }
@@ -2769,6 +2799,211 @@ Alpine.data("muse", () => ({
     } finally {
       this.loading = false;
     }
+  },
+
+  async loadService() {
+    try {
+      this.engine.guard = await api("/api/muse/admin/guard");
+      this.supported = true;
+    } catch {
+      this.supported = false;
+      this.tab = "accounts";
+      return;
+    }
+    const [status, proxies] = await Promise.all([api("/api/muse/admin/status"), api("/api/muse/admin/proxies")]);
+    this.engine.status = status;
+    this.proxies = proxies.proxies ?? [];
+    const values = { ...status.runtime_settings, ...this.engine.guard.settings };
+    if (!this.engineDirty) {
+      this.engine.saved = Object.fromEntries(MUSE_ENGINE_FIELDS.map(({ key }) => [key, values[key]]));
+      this.engine.values = { ...this.engine.saved };
+    }
+    if (!this.engine.update) api("/api/muse/admin/update/check").then((update) => this.engine.update = update).catch(() => {});
+  },
+
+  get engineDirty() {
+    return Boolean(this.engine.values) && JSON.stringify(this.engine.values) !== JSON.stringify(this.engine.saved);
+  },
+
+  undoEngine() {
+    this.engine.values = { ...this.engine.saved };
+  },
+
+  get engineStats() {
+    const { status, guard, update } = this.engine;
+    const pages = `${guard.pages_in_use ?? 0} / ${guard.settings?.browser_pages ?? 0}`;
+    return [
+      { label: "版本", value: update?.local_version || "—" },
+      ...(update?.has_update ? [{ label: "可更新到", value: update.remote_version, cls: "text-warning", tip: "在服务器上运行 install-muse.sh update" }] : []),
+      { label: "直连引擎", value: status.rust_worker ? "运行中" : "备用实现", cls: status.rust_worker ? "text-success" : "text-warning" },
+      { label: "进行中任务", value: Object.values(guard.account_jobs ?? {}).reduce((sum, n) => sum + n, 0) },
+      { label: "浏览器页面", value: guard.pages_waiting ? `${pages}（排队 ${guard.pages_waiting}）` : pages },
+      { label: "改用浏览器次数", value: status.browser_fallback_count ?? 0, cls: status.browser_fallback_count ? "text-warning" : "", tip: "直连失败后改用浏览器的次数。持续增加说明 Muse 可能更改了协议，请更新服务。" },
+      { label: "拒绝打开浏览器", value: guard.pages_refused ?? 0 },
+      ...(guard.free_memory_mb != null ? [{ label: "空闲内存", value: `${guard.free_memory_mb} MB` }] : []),
+    ];
+  },
+
+  async saveEngine() {
+    this.busy = "engine";
+    const changed = MUSE_ENGINE_FIELDS.filter(({ key }) => this.engine.values[key] !== this.engine.saved[key]);
+    const pick = (guard) => Object.fromEntries(changed.filter((field) => Boolean(field.guard) === guard).map(({ key }) => [key, this.engine.values[key]]));
+    try {
+      for (const [path, body] of [["guard", pick(true)], ["runtime-settings", pick(false)]]) {
+        if (Object.keys(body).length) await api(`/api/muse/admin/${path}`, { method: "PUT", body });
+      }
+      this.engine.saved = { ...this.engine.values };
+      toast("已保存", "success", "circle-check");
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      this.busy = "";
+    }
+    await this.load();
+  },
+
+  proxyState(proxy) {
+    if (!proxy.enabled) return { text: proxy.status?.auto_disabled ? "检测未通过，已停用" : "已禁用", cls: proxy.status?.auto_disabled ? "badge-error" : "" };
+    if (proxy.status?.ok === true) return { text: proxy.status.latency_ms ? `正常 · ${proxy.status.latency_ms} ms` : "正常", cls: "badge-success" };
+    return proxy.status?.ok === false ? { text: "不可用", cls: "badge-error" } : { text: "未检测", cls: "badge-info" };
+  },
+
+  async proxyCall(name, path, options) {
+    this.busy = name;
+    try {
+      const result = await api(`/api/muse/admin/proxies${path ? `/${path}` : ""}`, options);
+      this.proxies = result.proxies ?? this.proxies;
+      return result;
+    } catch (error) {
+      toast(error.message);
+      return null;
+    } finally {
+      this.busy = "";
+    }
+  },
+
+  async testAllProxies() {
+    const result = await this.proxyCall("proxy-all", "test-all?auto_disable=true", { method: "POST" });
+    if (result) toast(`${result.ok_count} / ${result.tested_count} 个代理可用`, result.ok_count === result.tested_count ? "success" : "info", "activity");
+  },
+
+  async assignProxies() {
+    if (!await confirmDialog({ title: "自动分配代理", text: "为还没有代理的账号分配可用代理，已有代理的账号不变。", ok: "分配", danger: false })) return;
+    const result = await this.proxyCall("proxy-assign", "auto-assign", { method: "POST", body: { only_unassigned: true, allow_sharing: true } });
+    if (result) toast(`已为 ${result.assigned?.length ?? 0} 个账号分配代理`, "success", "link-2");
+    await this.load();
+  },
+
+  async removeProxy(proxy) {
+    const used = proxy.assigned_accounts?.length ?? 0;
+    if (!await confirmDialog({ title: "删除代理", text: used ? `有 ${used} 个账号正在使用该代理，删除后它们将直接连接。` : "删除后无法恢复。", ok: "删除" })) return;
+    await this.proxyCall(`proxy-${proxy.id}`, `${proxy.id}${used ? "?force=true" : ""}`, { method: "DELETE" });
+    await this.load();
+  },
+
+  async addProxies() {
+    this.proxyForm.saving = true;
+    this.proxyForm.error = "";
+    try {
+      const result = await api("/api/muse/admin/proxies", { method: "POST", body: { batch: this.proxyForm.text, verify: this.proxyForm.verify } });
+      this.proxies = result.proxies ?? [];
+      const first = result.errors?.[0];
+      if (!result.added_count && !result.skipped_count && first) throw new Error(typeof first === "string" ? first : (first.error || JSON.stringify(first)));
+      toast(`已添加 ${result.added_count} 个代理`, "success", "circle-check");
+      this.proxyForm.open = false;
+    } catch (error) {
+      this.proxyForm.error = error.message;
+    } finally {
+      this.proxyForm.saving = false;
+    }
+  },
+
+  openDetail(item) {
+    this.detail = { ...item };
+  },
+
+  async loadInvite() {
+    this.busy = "invite";
+    try {
+      const result = await api(`/api/muse/admin/accounts/${encodeURIComponent(this.detail.id)}/invite`, { method: "POST" });
+      if (!result.invite?.code) throw new Error("该账号没有可用的邀请码");
+      this.detail.invite = result.invite;
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      this.busy = "";
+    }
+  },
+
+  async resetWorkspace(item) {
+    if (!await confirmDialog({ title: "重置工作区", text: "账号一直报错时使用。会删除该账号在 muse.ai 上的工作区并新建一个，其中的文件和会话无法恢复。", ok: "重置" })) return;
+    this.busy = "reset";
+    try {
+      await api(`/api/muse/admin/accounts/${encodeURIComponent(item.id)}/reset-vm`, { method: "POST", body: {} });
+      toast("工作区已重置", "success", "circle-check");
+      this.detail = null;
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      this.busy = "";
+    }
+    await this.load();
+  },
+
+  openSignIn(item = null, browse = false) {
+    this.detail = null;
+    this.signIn = { open: true, account: item?.id ?? "", browse, label: item?.label ?? "", pool: "", session: "", url: "", state: "", active: false, starting: false, error: "" };
+  },
+
+  get signInText() {
+    return { starting: "正在启动浏览器…", waiting_login: "等待登录…", browsing: "窗口已打开", saving: "正在保存登录…", succeeded: "登录成功，账号已保存", failed: "登录未完成", cancelled: "已结束" }[this.signIn.state] ?? "";
+  },
+
+  async startSignIn() {
+    const { account, browse, label, pool } = this.signIn;
+    // 必须在点击事件内打开窗口，否则会被浏览器拦截
+    const view = window.open("about:blank", "_blank");
+    Object.assign(this.signIn, { starting: true, error: "" });
+    try {
+      const session = browse
+        ? await api(`/api/muse/admin/accounts/${encodeURIComponent(account)}/open-browser`, { method: "POST", body: { timeout: 900 } })
+        : await api("/api/muse/admin/guided-login/start", { method: "POST", body: { label: label.trim(), account_id: account, timeout: 600, ...(pool ? { proxy_mode: "proxy", proxy_pool_id: pool } : {}) } });
+      Object.assign(this.signIn, { session: session.session_id, url: session.login_url, state: session.status, active: true });
+      if (view) view.location = session.login_url;
+      this.watchSignIn(session.session_id);
+    } catch (error) {
+      view?.close();
+      this.signIn.error = error.message;
+    } finally {
+      this.signIn.starting = false;
+    }
+  },
+
+  async watchSignIn(session) {
+    while (this.signIn.session === session && this.signIn.active) {
+      await sleep(2000);
+      let status;
+      try {
+        status = await api(`/api/muse/admin/guided-login/status/${session}`);
+      } catch {
+        status = { status: "cancelled" };
+      }
+      if (this.signIn.session !== session) return;
+      this.signIn.state = status.status;
+      this.signIn.active = SIGN_IN_ACTIVE.includes(status.status);
+      if (status.error) this.signIn.error = status.error;
+      if (status.status === "succeeded") {
+        toast("登录成功，账号已保存", "success", "circle-check");
+        this.signIn.open = false;
+        await this.load();
+      }
+    }
+  },
+
+  closeSignIn() {
+    const { session, active } = this.signIn;
+    Object.assign(this.signIn, { open: false, session: "", active: false });
+    if (session && active) api(`/api/muse/admin/guided-login/cancel/${session}`, { method: "POST" }).catch(() => {}).finally(() => this.load());
   },
 
   get statusLabel() {
@@ -2780,6 +3015,7 @@ Alpine.data("muse", () => ({
     const count = (state) => this.items.filter((item) => this.state(item) === state).length;
     return [
       { key: "total", label: "账号", value: this.items.length },
+      { key: "images", label: "今日生图", value: this.status.images_today?.total ?? 0 },
       { key: "active", label: "正常账号", value: count("active") },
       { key: "cooling", label: "冷却中", value: count("cooling") },
       { key: "invalid", label: "失效", value: count("invalid") },
@@ -2812,6 +3048,27 @@ Alpine.data("muse", () => ({
     return parts.join(" · ") || "—";
   },
 
+  imagesToday(item) {
+    return this.status.images_today?.by_account?.[item.id] ?? 0;
+  },
+
+  /** 购买的额外额度（永不过期），剩余量用 Muse 返回的原文，如 "10B tokens left"。 */
+  extraText(item) {
+    const left = item.quota?.extra_left;
+    return left ? `额外额度：${left}` : "";
+  },
+
+  quotaTip(item) {
+    const quota = item.quota;
+    if (!quota || typeof quota !== "object") return "";
+    const lines = [];
+    if (quota.weekly_reset_at) lines.push(`周额度重置：${fmtTime(quota.weekly_reset_at * 1000)}`);
+    else if (quota.weekly_reset) lines.push(`周额度重置：${quota.weekly_reset}`);
+    if (quota.extra_used_pct !== undefined) lines.push(`额外额度已用 ${quota.extra_used_pct}%`);
+    if (quota.checked_at) lines.push(`查询时间：${fmtTime(quota.checked_at * 1000)}`);
+    return lines.join("；");
+  },
+
   proxyHost(server) {
     try {
       return new URL(server).host;
@@ -2821,11 +3078,12 @@ Alpine.data("muse", () => ({
   },
 
   openAdd() {
-    this.form = { open: true, id: "", label: "", cookie: "", proxy: "", hadProxy: false, error: "", warning: "", saving: false };
+    this.form = { open: true, id: "", label: "", cookie: "", proxy: "", pool: "", video: true, hadProxy: false, error: "", warning: "", saving: false };
   },
 
   openEdit(item) {
-    this.form = { open: true, id: item.id, label: item.label || "", cookie: "", proxy: item.proxy?.server || "", hadProxy: Boolean(item.proxy?.server), error: "", warning: "", saving: false };
+    const pool = this.proxies.find((proxy) => proxy.server === item.proxy?.server)?.id ?? "";
+    this.form = { open: true, id: item.id, label: item.label || "", cookie: "", proxy: pool ? "" : (item.proxy?.server || ""), pool, video: item.video_enabled !== false, hadProxy: Boolean(item.proxy?.server), error: "", warning: "", saving: false };
   },
 
   /** 解析粘贴的 Cookie：JSON 导出（数组或对象）转成 cookies 对象，其余按 Cookie 请求头原样提交。 */
@@ -2860,14 +3118,21 @@ Alpine.data("muse", () => ({
           return;
         }
         toast("账号已添加，正在测试会话…", "success", "circle-check");
-        this.form.open = false;
         const added = result?.added?.[0];
+        if (added && this.form.pool) await api(`/api/muse/admin/accounts/${encodeURIComponent(added.id)}`, { method: "PATCH", body: { proxy_pool_id: this.form.pool } });
+        this.form.open = false;
         if (added) await this.run({ id: added.id }, "test");
         return;
       }
       const body = { label: this.form.label.trim() };
       const current = this.items.find((item) => item.id === this.form.id);
-      if (proxy !== (current?.proxy?.server || "")) body.proxy = proxy ? { server: proxy } : null;
+      const currentPool = this.proxies.find((entry) => entry.server === current?.proxy?.server)?.id ?? "";
+      if (this.form.pool) {
+        if (this.form.pool !== currentPool) body.proxy_pool_id = this.form.pool;
+      } else if (proxy !== (current?.proxy?.server || "")) {
+        body.proxy = proxy ? { server: proxy } : null;
+      }
+      if (this.supported && this.form.video !== (current?.video_enabled !== false)) body.video_enabled = this.form.video;
       await api(`/api/muse/admin/accounts/${encodeURIComponent(this.form.id)}`, { method: "PATCH", body });
       if (this.form.cookie.trim()) {
         await api(`/api/muse/admin/accounts/${encodeURIComponent(this.form.id)}/cookies`, { method: "POST", body: this.cookiePayload(this.form.cookie) });
@@ -2893,12 +3158,16 @@ Alpine.data("muse", () => ({
   /** 账号操作：test（测试会话）、quota（查询额度）、clear-cooldown（解除视频冷却）。 */
   async run(item, action) {
     this.busy = `${item.id}:${action}`;
+    // 新版服务续期登录即可确认会话有效，不必像 test 那样启动浏览器
+    const endpoint = action === "test" && this.supported ? "keepalive" : action;
     try {
-      const result = await api(`/api/muse/admin/accounts/${encodeURIComponent(item.id)}/${action}`, { method: "POST" });
+      const result = await api(`/api/muse/admin/accounts/${encodeURIComponent(item.id)}/${endpoint}`, { method: "POST" });
+      if (endpoint === "keepalive" && !result?.ok) throw new Error(result?.error || "会话检查失败");
       if (action === "test") {
         toast(result?.message || (result?.ok ? "会话有效" : "测试失败"), result?.ok ? "success" : "error", result?.ok ? "circle-check" : "");
       } else if (action === "quota") {
-        toast(this.quotaText({ quota: result }) === "—" ? "已刷新额度" : this.quotaText({ quota: result }), "success", "gauge");
+        const text = [this.quotaText({ quota: result }), this.extraText({ quota: result })].filter((part) => part && part !== "—");
+        toast(text.map((part) => t(part)).join(" · ") || "已刷新额度", "success", "gauge");
       }
     } catch (error) {
       toast(error.message);

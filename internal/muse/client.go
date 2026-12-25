@@ -144,7 +144,118 @@ type ImageCall struct {
 	Images                           [][]byte
 }
 
-func (c *Client) GenerateImage(ctx context.Context, r ImageCall) ([]byte, string, error) {
+// GeneratedImage is one image and the sidecar account that made it ("" if it wasn't reported).
+type GeneratedImage struct {
+	Data    []byte
+	Revised string
+	Account string
+}
+
+type imageReply struct {
+	TaskID  string `json:"task_id"`
+	Status  string
+	Error   any
+	Account string
+	Data    []struct {
+		B64     string `json:"b64_json"`
+		Revised string `json:"revised_prompt"`
+	}
+}
+
+func (r imageReply) image() (GeneratedImage, error) {
+	if len(r.Data) == 0 || r.Data[0].B64 == "" {
+		return GeneratedImage{}, errors.New("Muse returned no image")
+	}
+	data, err := base64.StdEncoding.DecodeString(r.Data[0].B64)
+	return GeneratedImage{Data: data, Revised: r.Data[0].Revised, Account: r.Account}, err
+}
+
+// Variables so tests don't have to wait.
+var (
+	imagePollInterval = 2 * time.Second
+	imageQueueRetry   = 3 * time.Second
+)
+
+// imagePollFailures is how many status requests in a row may fail before the image is given up.
+const imagePollFailures = 5
+
+// GenerateImage runs one image as a sidecar background task: only tasks report which account did
+// the work. The sidecar refuses tasks (429) while 8 are unfinished; those wait here until ctx ends.
+func (c *Client) GenerateImage(ctx context.Context, r ImageCall) (GeneratedImage, error) {
+	path, typ, body, err := r.encode()
+	if err != nil {
+		return GeneratedImage{}, err
+	}
+	var reply imageReply
+	for {
+		reply = imageReply{}
+		err = c.decode(ctx, "POST", path, bytes.NewReader(body), typ, &reply)
+		var refused *Error
+		if err == nil {
+			break
+		}
+		if !errors.As(err, &refused) || refused.Status != http.StatusTooManyRequests {
+			return GeneratedImage{}, err
+		}
+		if err = sleep(ctx, imageQueueRetry); err != nil {
+			return GeneratedImage{}, err
+		}
+	}
+	id := reply.TaskID
+	if id == "" { // answered directly instead of queueing
+		return reply.image()
+	}
+	if strings.ContainsAny(id, "/\\") || strings.Trim(id, ".") == "" {
+		return GeneratedImage{}, errors.New("invalid Muse image task id")
+	}
+	for failures := 0; ; {
+		if err = sleep(ctx, imagePollInterval); err != nil {
+			return GeneratedImage{}, err
+		}
+		reply = imageReply{}
+		if err = c.decode(ctx, "GET", "/v1/images/tasks/"+url.PathEscape(id), nil, "", &reply); err != nil {
+			var refused *Error
+			if failures++; failures >= imagePollFailures || ctx.Err() != nil || errors.As(err, &refused) && refused.Status < 500 {
+				return GeneratedImage{}, err
+			}
+			continue
+		}
+		failures = 0
+		switch reply.Status {
+		case "completed":
+			c.forgetTask(id)
+			return reply.image()
+		case "failed":
+			c.forgetTask(id)
+			message := "Muse image generation failed"
+			if text, ok := reply.Error.(string); ok && text != "" {
+				message = text
+			}
+			return GeneratedImage{}, &Error{http.StatusBadGateway, message}
+		}
+	}
+}
+
+// forgetTask removes a finished image task: the sidecar never prunes its task file and rewrites
+// all of it on every update. The image itself stays in the sidecar's media library.
+func (c *Client) forgetTask(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if resp, err := c.open(ctx, "DELETE", "/admin/tasks/"+url.PathEscape(id), nil, ""); err == nil {
+		resp.Body.Close()
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+func (r ImageCall) encode() (path, contentType string, body []byte, err error) {
 	fields := map[string]string{"prompt": r.Prompt, "model": r.Model, "response_format": "b64_json"}
 	if r.Size != "" {
 		fields["size"] = r.Size
@@ -152,48 +263,33 @@ func (c *Client) GenerateImage(ctx context.Context, r ImageCall) ([]byte, string
 	if r.AspectRatio != "" {
 		fields["aspect_ratio"] = r.AspectRatio
 	}
-	var buf bytes.Buffer
-	path, typ := "/v1/images/generations", "application/json"
 	if len(r.Images) == 0 {
-		if err := json.NewEncoder(&buf).Encode(fields); err != nil {
-			return nil, "", err
-		}
-	} else {
-		path = "/v1/images/edits"
-		w := multipart.NewWriter(&buf)
+		values := map[string]any{"async": true}
 		for k, v := range fields {
-			if err := w.WriteField(k, v); err != nil {
-				return nil, "", err
-			}
+			values[k] = v
 		}
-		for i, img := range r.Images {
-			part, err := w.CreateFormFile("image", fmt.Sprintf("image-%d.png", i+1))
-			if err != nil {
-				return nil, "", err
-			}
-			if _, err = part.Write(img); err != nil {
-				return nil, "", err
-			}
-		}
-		if err := w.Close(); err != nil {
-			return nil, "", err
-		}
-		typ = w.FormDataContentType()
+		body, err = json.Marshal(values)
+		return "/v1/images/generations", "application/json", body, err
 	}
-	var result struct {
-		Data []struct {
-			B64     string `json:"b64_json"`
-			Revised string `json:"revised_prompt"`
+	fields["async"] = "true"
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		if err = w.WriteField(k, v); err != nil {
+			return
 		}
 	}
-	if err := c.decode(ctx, "POST", path, &buf, typ, &result); err != nil {
-		return nil, "", err
+	for i, img := range r.Images {
+		part, e := w.CreateFormFile("image", fmt.Sprintf("image-%d.png", i+1))
+		if e != nil {
+			return "", "", nil, e
+		}
+		if _, err = part.Write(img); err != nil {
+			return
+		}
 	}
-	if len(result.Data) == 0 || result.Data[0].B64 == "" {
-		return nil, "", errors.New("Muse returned no image")
-	}
-	img, err := base64.StdEncoding.DecodeString(result.Data[0].B64)
-	return img, result.Data[0].Revised, err
+	err = w.Close()
+	return "/v1/images/edits", w.FormDataContentType(), buf.Bytes(), err
 }
 
 func (c *Client) CreateVideo(ctx context.Context, body map[string]any) (string, error) {
