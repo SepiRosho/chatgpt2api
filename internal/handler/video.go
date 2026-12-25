@@ -12,6 +12,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// defaultVideoTimeout covers the sidecar's queue plus its own limit, which since muse2api 1.6.19 is
+// up to 840 s for a 21-30 s clip and doesn't count time spent queued.
+const defaultVideoTimeout = 30 * time.Minute
+
 func (h *AIHandler) registerVideos(router *gin.RouterGroup) {
 	router.POST("/videos", h.createVideo)
 	router.POST("/videos/generations", h.createVideo)
@@ -62,7 +66,7 @@ func (h *AIHandler) createVideo(c *gin.Context) {
 		museError(c, 400, "invalid_model", "Expected a Muse video model")
 		return
 	}
-	timeout := 900 * time.Second
+	timeout := defaultVideoTimeout
 	if v, ok := body["timeout"]; ok {
 		seconds, ok := v.(float64)
 		if !ok || seconds <= 0 || seconds > float64((1<<63-1)/int64(time.Second)) {

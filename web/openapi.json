@@ -2250,8 +2250,9 @@
           },
           "timeout": {
             "type": "number",
-            "default": 900,
-            "exclusiveMinimum": 0
+            "exclusiveMinimum": 0,
+            "default": 1800,
+            "description": "Overall limit in seconds, including time spent queued. Default 1800."
           },
           "image": {},
           "images": {
@@ -2274,6 +2275,13 @@
           "callback_url": {
             "type": "string",
             "format": "uri"
+          },
+          "seconds": {
+            "type": [
+              "integer",
+              "string"
+            ],
+            "description": "OpenAI-style alias for duration; used when duration is absent."
           }
         },
         "required": [
